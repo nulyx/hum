@@ -4,13 +4,13 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hum"
-version = "0.1.0"
-description = "Terminalde çalışan müzik çalar"
+version = "0.2.0"
+description = "A music player for the terminal"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "textual>=8.2,<9",
-    # deno: YouTube'un istediği JavaScript çalışma ortamı, pip ile birlikte gelir
+    # deno: the JavaScript runtime YouTube requires, installed along with pip
     "yt-dlp[default,deno]>=2026.12.12",
     "python-mpv>=1.0.7",
     "mutagen>=1.47",

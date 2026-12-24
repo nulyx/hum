@@ -1,4 +1,4 @@
-"""Uygulamanın kullandığı klasörler ve dosya adı yardımcıları."""
+"""Folders used by the app, and file name helpers."""
 
 from __future__ import annotations
 
@@ -14,20 +14,20 @@ DEFAULT_MUSIC_DIR = user_music_path() / "hum"
 
 _FORBIDDEN = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _RESERVED = {"CON", "PRN", "AUX", "NUL"} | {f"{p}{n}" for p in ("COM", "LPT") for n in range(1, 10)}
-_MAX_BYTES = 200  # çoğu dosya sistemi 255 bayta izin verir; ek ve numara için pay kalır
+_MAX_BYTES = 200  # most file systems allow 255 bytes; leaves room for a number and suffix
 
 
 def safe_filename(name: str) -> str:
-    """Üç işletim sisteminde de geçerli bir dosya adı üretir (uzantısız)."""
+    """Make a file name (without suffix) that is valid on Windows, macOS and Linux."""
     name = re.sub(r"\s+", " ", _FORBIDDEN.sub("_", name))
     name = name.encode("utf-8")[:_MAX_BYTES].decode("utf-8", "ignore").strip(" .")
     if name.split(".")[0].upper() in _RESERVED:
         name = f"_{name}"
-    return name or "adsız"
+    return name or "untitled"
 
 
 def unique_path(folder: Path, stem: str, suffix: str) -> Path:
-    """Klasörde henüz kullanılmayan bir yol döndürür: "ad.opus", "ad (2).opus"..."""
+    """Return a path not yet used in the folder: "name.opus", "name (2).opus"..."""
     path = folder / f"{stem}{suffix}"
     number = 2
     while path.exists():
@@ -37,7 +37,7 @@ def unique_path(folder: Path, stem: str, suffix: str) -> Path:
 
 
 def display_path(path: Path | str) -> str:
-    """Ev klasörünü ~ ile kısaltır."""
+    """Shorten the home folder to ~."""
     path = Path(path)
     try:
         return str(Path("~") / path.relative_to(Path.home()))

@@ -1,21 +1,23 @@
 # Devlog
 
-Eklenen özellikler, en yenisi üstte.
+Added features, newest first.
 
 ## 2026-12-25
 
-- README: kurulum, şarkı ekleme, kısayollar, sorun giderme.
-- Ayarlar (`,`): indirme biçimi (özgün ya da MP3) ve indirme klasörü.
-- Şarkı ekleme (`/`): tek kutuya YouTube linki, oynatma listesi, arama sözü ya da dosya/klasör yolu. Arama 10 sonuç gösterir, birden çok seçilebilir. Hedef liste ve klasör değiştirilebilir.
-- İndirme: arka planda en fazla 3 eşzamanlı, yüzdesi tabloda. Aynı video iki kez inmez, yarım kalan indirme sonraki açılışta sürer, hatalar açıklanır ve tekrar denenebilir.
-- Arayüz: solda listeler, sağda şarkılar, altta çalan şarkı ve kısayollar.
-- Listeler: oluşturma, yeniden adlandırma, silme, sıralama, elle taşıma. Şarkıyı listeden çıkarmak dosyaya dokunmaz; silme ayrı ve onaylı.
-- Ses düzeyi ve son açık liste hatırlanır.
+- The dialogs fit a terminal with 24 lines.
+- The whole project is in English now: interface, messages, comments and documentation.
+- README: installation, adding songs, shortcuts, troubleshooting.
+- Settings (`,`): download format (original or MP3) and download folder.
+- Adding songs (`/`): one box for a YouTube link, a playlist, a search, or the path of a file or folder. A search shows 10 results and several can be selected. The target playlist and folder can be changed.
+- Downloads: at most 3 at a time in the background, with their progress in the table. The same video is never downloaded twice, unfinished downloads continue on the next start, errors are explained and can be retried.
+- Interface: playlists on the left, songs on the right, current track and shortcuts at the bottom.
+- Playlists: create, rename, delete, sort and reorder by hand. Removing a song from a playlist does not touch the file; deleting is separate and asks first.
+- The volume and the last open playlist are remembered.
 
 ## 2026-12-24
 
-- Veritabanı: şarkılar, listeler ve ayarlar SQLite'ta. Bir şarkı birden çok listede olabilir, tek kaydı durur.
-- Yerel dosyalar: ses dosyalarını bulma, etiket okuma ve yazma.
-- Oynatıcı: mpv ile çalma, sarma, ses; karıştırma ve tekrar için çalma sırası.
-- Başlık temizleme: "Official Video", "4K" gibi ekleri atar, sanatçı ve şarkıyı ayırır.
-- mpv veya ffmpeg yoksa işletim sistemine göre kurulum talimatı.
+- Database: tracks, playlists and settings in SQLite. A track can be in several playlists but is stored once.
+- Local files: finding audio files, reading and writing tags.
+- Player: playback, seeking and volume through mpv; a play queue with shuffle and repeat.
+- Title cleaning: strips noise such as "Official Video" or "4K" and splits artist and title.
+- Install instructions for the current system if mpv or ffmpeg is missing.

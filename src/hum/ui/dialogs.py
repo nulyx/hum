@@ -1,4 +1,4 @@
-"""Açılır pencereler. Hepsi Esc ile vazgeçilince None döndürür."""
+"""Dialogs. All of them return None when cancelled with Esc."""
 
 from __future__ import annotations
 
@@ -24,21 +24,21 @@ from .. import library, youtube
 from ..links import Kind, parse
 from ..paths import display_path
 from ..youtube import Video
-from .widgets import Sidebar, fit, format_time
+from .widgets import Sidebar, count, fit, format_time
 
 if TYPE_CHECKING:
     from .app import HumApp
 
 
 class Dialog(ModalScreen):
-    BINDINGS = [("escape", "cancel", "Vazgeç")]
+    BINDINGS = [("escape", "cancel", "Cancel")]
 
     def action_cancel(self) -> None:
         self.dismiss(None)
 
 
 class ChoiceDialog(Dialog):
-    """Seçeneklerden birini seçtirir; onay soruları da bunu kullanır."""
+    """Lets the user pick one of several choices; also used for confirmations."""
 
     def __init__(self, title: str, choices: Sequence[tuple[str, Any]], message: str = "", start: int = 0) -> None:
         super().__init__()
@@ -53,7 +53,7 @@ class ChoiceDialog(Dialog):
             if self._message:
                 yield Static(self._message, classes="message", markup=False)
             yield OptionList(*(Option(Text(label)) for label, _ in self._choices))
-            yield Label("Enter seç · Esc vazgeç", classes="hint")
+            yield Label("Enter select · Esc cancel", classes="hint")
 
     def on_mount(self) -> None:
         self.query_one(OptionList).highlighted = self._start
@@ -63,9 +63,9 @@ class ChoiceDialog(Dialog):
 
 
 class FormDialog(Dialog):
-    """Bir ya da daha çok metin kutusu; değerlerin listesini döndürür.
+    """One or more text boxes; returns the result of save.
 
-    save değerleri kaydeder; ValueError fırlatırsa mesajı gösterilir ve pencere açık kalır.
+    save receives the values; if it raises ValueError, the message is shown and the dialog stays open.
     """
 
     def __init__(self, title: str, fields: Sequence[tuple[str, str]], save: Callable[[list[str]], Any]) -> None:
@@ -81,8 +81,8 @@ class FormDialog(Dialog):
                 yield Label(label, classes="field")
                 yield Input(value)
             yield Label("", classes="problem", markup=False)
-            hint = "Enter kaydet · Esc vazgeç"
-            yield Label(f"Tab alan değiştir · {hint}" if len(self._fields) > 1 else hint, classes="hint")
+            hint = "Enter save · Esc cancel"
+            yield Label(f"Tab next field · {hint}" if len(self._fields) > 1 else hint, classes="hint")
 
     def on_input_submitted(self) -> None:
         try:
@@ -94,44 +94,44 @@ class FormDialog(Dialog):
 
 
 HELP = [
-    ("Şarkı", [
-        ("/", "şarkı ekle: link, arama, dosya ya da klasör"),
-        ("Enter", "çal (hatalı indirmede: tekrar dene)"),
-        ("a", "başka bir listeye ekle"),
-        ("e", "başlığı ve sanatçıyı düzenle"),
-        ("d", "bu listeden çıkar (dosya kalır)"),
-        ("D", "kütüphaneden ya da diskten sil"),
-        ("t", "başarısız indirmeyi tekrar dene"),
-        ("o", "sırala"),
-        ("Shift+↑ ↓", "listede yukarı/aşağı taşı"),
+    ("Songs", [
+        ("/", "add songs: link, search, file or folder"),
+        ("Enter", "play (on a failed download: retry)"),
+        ("a", "add to another playlist"),
+        ("e", "edit title and artist"),
+        ("d", "remove from this playlist (keeps the file)"),
+        ("D", "delete from the library or from disk"),
+        ("t", "retry a failed download"),
+        ("o", "sort"),
+        ("Shift+↑ ↓", "move up/down in the playlist"),
     ]),
-    ("Çalma", [
-        ("Boşluk", "duraklat / devam"),
-        ("n  p", "sonraki / önceki"),
-        ("← →", "5 saniye sar"),
-        ("+ -", "ses"),
-        ("s", "karıştır"),
-        ("r", "tekrar: kapalı, tümü, tek şarkı"),
+    ("Playback", [
+        ("Space", "pause / resume"),
+        ("n  p", "next / previous"),
+        ("← →", "seek 5 seconds"),
+        ("+ -", "volume"),
+        ("s", "shuffle"),
+        ("r", "repeat: off, all, one song"),
     ]),
-    ("Listeler (soldaki bölüm)", [
-        ("Tab", "listeler ve şarkılar arasında geç"),
-        ("e", "yeniden adlandır"),
-        ("d", "listeyi sil (şarkılar kalır)"),
-        ("Shift+↑ ↓", "listenin yerini değiştir"),
+    ("Playlists (left side)", [
+        ("Tab", "switch between playlists and songs"),
+        ("e", "rename"),
+        ("d", "delete the playlist (keeps the songs)"),
+        ("Shift+↑ ↓", "move the playlist"),
     ]),
-    ("Genel", [
-        (",", "ayarlar"),
-        ("?", "bu yardım"),
-        ("q", "çıkış"),
+    ("General", [
+        (",", "settings"),
+        ("?", "this help"),
+        ("q", "quit"),
     ]),
 ]  # fmt: skip
 
 
 @dataclass(frozen=True)
 class Target:
-    """Eklenen şarkıların gideceği yer."""
+    """Where added songs go."""
 
-    playlist_id: int | None  # None: yalnızca kütüphane
+    playlist_id: int | None  # None: library only
     folder: Path
 
 
@@ -156,16 +156,16 @@ class ResultList(SelectionList[Video]):
 
 
 class AddDialog(Dialog):
-    """ "/" penceresi: link, arama sözü ya da dosya yolu alan tek kutu."""
+    """The "/" dialog: a single box for a link, a search or a file path."""
 
     BINDINGS = [Binding("ctrl+t", "change_target", priority=True)]
-    RESULT_HINT = "Boşluk seç · Enter indir · / yeni arama · Ctrl+T hedef · Esc kapat"
-    INPUT_HINT = "Enter ara ya da ekle · Ctrl+T hedefi değiştir · Esc kapat"
+    RESULT_HINT = "Enter download · / search · Ctrl+T target · Esc close"
+    INPUT_HINT = "Enter search or add · Ctrl+T change target · Esc close"
 
     app: HumApp
 
     class Finished(Message):
-        """Arka plandaki iş bitti."""
+        """A background job has finished."""
 
         def __init__(self, job: int, then: Callable[[Any], None], result: Any, error: Exception | None) -> None:
             super().__init__()
@@ -178,8 +178,8 @@ class AddDialog(Dialog):
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog wide"):
-            yield Label("Şarkı ekle", classes="title")
-            yield Input(placeholder="YouTube linki, şarkı adı ya da dosya/klasör yolu")
+            yield Label("Add songs", classes="title")
+            yield Input(placeholder="YouTube link, song name, or path of a file or folder")
             yield Label("", id="target", markup=False)
             yield Label("", id="status", markup=False)
             yield ResultList()
@@ -189,12 +189,12 @@ class AddDialog(Dialog):
         self.query_one(ResultList).display = False
         self._show_target()
 
-    # --- arka plan işleri ---
+    # --- background jobs ---
 
     def _background(self, status: str, work: Callable[[], Any], then: Callable[[Any], None]) -> None:
-        """work'ü ayrı iş parçacığında çalıştırır; bu arada yeni bir iş başlarsa sonucu atılır.
+        """Run work on its own thread; the result is dropped if another job starts meanwhile.
 
-        İş parçacığı "daemon": arama sürerken çıkılırsa uygulama onu beklemez.
+        The thread is a daemon, so quitting during a search does not wait for it.
         """
         self._job += 1
         job = self._job
@@ -206,7 +206,7 @@ class AddDialog(Dialog):
                 result = work()
             except Exception as caught:
                 error = caught
-            with contextlib.suppress(RuntimeError):  # uygulama bu arada kapandı
+            with contextlib.suppress(RuntimeError):  # the app has closed in the meantime
                 self.post_message(self.Finished(job, then, result, error))
 
         threading.Thread(target=run, daemon=True).start()
@@ -225,12 +225,12 @@ class AddDialog(Dialog):
         status.update(message)
         status.set_class(error, "problem")
 
-    # --- hedef ---
+    # --- target ---
 
     def _show_target(self) -> None:
         playlist_id = self.target.playlist_id
-        name = "Tüm şarkılar" if playlist_id is None else self.app.db.playlist(playlist_id).name
-        self.query_one("#target", Label).update(f"Hedef: {name}  ·  Klasör: {display_path(self.target.folder)}")
+        name = "All songs" if playlist_id is None else self.app.db.playlist(playlist_id).name
+        self.query_one("#target", Label).update(f"Target: {name}  ·  Folder: {display_path(self.target.folder)}")
 
     def action_change_target(self) -> None:
         def set_target(playlist_id: int | None, folder: Path) -> None:
@@ -245,12 +245,12 @@ class AddDialog(Dialog):
                 set_target(playlist_id, self.target.folder)
             elif kind == Sidebar.NEW:
                 self.app.push_screen(
-                    FormDialog("Yeni liste", [("Ad", "")], lambda values: self.app.db.create_playlist(values[0])),
+                    FormDialog("New playlist", [("Name", "")], lambda values: self.app.db.create_playlist(values[0])),
                     created,
                 )
             else:
                 self.app.push_screen(
-                    FormDialog("İndirme klasörü", [("Klasör", str(self.target.folder))], valid_folder),
+                    FormDialog("Download folder", [("Folder", str(self.target.folder))], valid_folder),
                     lambda folder: folder and set_target(self.target.playlist_id, folder),
                 )
 
@@ -259,28 +259,28 @@ class AddDialog(Dialog):
                 self.app.library_changed()
                 set_target(playlist_id, self.target.folder)
 
-        choices: list[tuple[str, Any]] = [("Tüm şarkılar (listeye ekleme)", ("list", None))]
+        choices: list[tuple[str, Any]] = [("All songs (no playlist)", ("list", None))]
         choices += [(p.name, ("list", p.id)) for p in self.app.db.playlists()]
-        choices += [("+ yeni liste", (Sidebar.NEW, None)), ("Klasörü değiştir…", ("folder", None))]
-        self.app.push_screen(ChoiceDialog("Nereye eklensin?", choices), chosen)
+        choices += [("+ new playlist", (Sidebar.NEW, None)), ("Change folder…", ("folder", None))]
+        self.app.push_screen(ChoiceDialog("Add to", choices), chosen)
 
-    # --- giriş ---
+    # --- input ---
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         query = parse(event.value)
-        self._job += 1  # süren aramanın sonucu artık istenmiyor
+        self._job += 1  # the result of a running search is no longer wanted
         self._say("")
         self._hide_results()
         if query.kind is Kind.VIDEO:
             self._download([Video(query.value)])
         elif query.kind is Kind.PLAYLIST:
             self._background(
-                "Oynatma listesi okunuyor…", lambda: youtube.fetch_playlist(query.value), self._confirm_playlist
+                "Reading the playlist…", lambda: youtube.fetch_playlist(query.value), self._confirm_playlist
             )
         elif query.kind is Kind.PATH:
             self._add_path(Path(query.value).expanduser())
         elif query.kind is Kind.SEARCH:
-            self._background("Aranıyor…", lambda: youtube.search(query.value), self._show_results)
+            self._background("Searching…", lambda: youtube.search(query.value), self._show_results)
         elif query.kind is Kind.UNSUPPORTED:
             self._say(query.value, error=True)
 
@@ -291,22 +291,22 @@ class AddDialog(Dialog):
     def _confirm_playlist(self, result: tuple[str, list[Video]]) -> None:
         title, videos = result
         if not videos:
-            self._say("Bu oynatma listesinde indirilebilir şarkı yok.", error=True)
+            self._say("There is nothing to download in this playlist.", error=True)
             return
         known = len(self.app.db.known_youtube_ids(video.id for video in videos))
         new = len(videos) - known
-        message = f"Listede {len(videos)} şarkı var"
-        message += f", {known} tanesi zaten kütüphanende." if known else "."
+        message = f"The playlist has {count(len(videos), 'song')}"
+        message += f", {known} already in your library." if known else "."
         self.app.push_screen(
             ChoiceDialog(
-                f"“{title}”: {new} şarkı inecek" if new else f"“{title}”: yeni şarkı yok",
-                [(f"{new} şarkıyı indir" if new else "Hedef listeye ekle", True), ("Vazgeç", False)],
+                f"“{title}”: {count(new, 'song')} to download" if new else f"“{title}”: nothing new",
+                [(f"Download {count(new, 'song')}" if new else "Add to the target playlist", True), ("Cancel", False)],
                 message,
             ),
             lambda confirmed: confirmed and self._download(videos),
         )
 
-    # --- arama sonuçları ---
+    # --- search results ---
 
     def _hide_results(self) -> None:
         self.query_one(ResultList).display = False
@@ -314,16 +314,16 @@ class AddDialog(Dialog):
 
     def _show_results(self, videos: list[Video]) -> None:
         if not videos:
-            self._say("Sonuç bulunamadı.")
+            self._say("No results.")
             return
         results = self.query_one(ResultList)
         results.clear_options()
         known = self.app.db.known_youtube_ids(video.id for video in videos)
-        # pencere kenarları, seçim kutusu ve sütun araları düşülür
+        # minus the dialog's edges, the check box and the gaps between columns
         width = self.query_one(".dialog").content_size.width - 6 - 2 - 2 - 8 - 2
         title_width = width * 3 // 5
         for video in videos:
-            length = "canlı" if video.live else format_time(video.duration)
+            length = "live" if video.live else format_time(video.duration)
             row = Content.assemble(
                 fit(video.title, title_width),
                 "  ",
@@ -336,34 +336,37 @@ class AddDialog(Dialog):
         results.highlighted = 0
         results.focus()
         if known:
-            self._say("✓ zaten kütüphanende")
-        self.query_one("#hint", Label).update(self.RESULT_HINT)
+            self._say("✓ already in your library")
+        self._show_result_hint(0)
 
     def on_selection_list_selected_changed(self, event: SelectionList.SelectedChanged) -> None:
-        count = len(event.selection_list.selected)
-        self.query_one("#hint", Label).update(f"{count} seçili · {self.RESULT_HINT}" if count else self.RESULT_HINT)
+        self._show_result_hint(len(event.selection_list.selected))
+
+    def _show_result_hint(self, selected: int) -> None:
+        start = f"{selected} selected" if selected else "Space select"
+        self.query_one("#hint", Label).update(f"{start} · {self.RESULT_HINT}")
 
     def on_result_list_submitted(self, event: ResultList.Submitted) -> None:
         self._download(event.videos)
 
-    # --- yerel dosyalar ---
+    # --- local files ---
 
     def _add_path(self, path: Path) -> None:
         if not path.exists():
-            self._say(f"Bulunamadı: {display_path(path)}", error=True)
+            self._say(f"Not found: {display_path(path)}", error=True)
             return
 
         def found(files: list[Path]) -> None:
             if not files:
-                self._say("Burada desteklenen bir ses dosyası yok.", error=True)
+                self._say("No supported audio files here.", error=True)
             elif path.is_file():
                 add(True)
             else:
                 self.app.push_screen(
                     ChoiceDialog(
-                        f"{len(files)} ses dosyası eklensin mi?",
-                        [("Ekle", True), ("Vazgeç", False)],
-                        f"{display_path(path)}\nDosyalar kopyalanmaz, bulundukları yerden çalınır.",
+                        f"Add {count(len(files), 'audio file')}?",
+                        [("Add", True), ("Cancel", False)],
+                        f"{display_path(path)}\nThe files are not copied, they are played from where they are.",
                     ),
                     add,
                 )
@@ -371,7 +374,7 @@ class AddDialog(Dialog):
         def add(confirmed: bool | None) -> None:
             if confirmed:
                 self._background(
-                    "Ekleniyor…",
+                    "Adding…",
                     lambda: library.import_files(self.app.db, library.find_audio(path), self.target.playlist_id),
                     added,
                 )
@@ -379,31 +382,31 @@ class AddDialog(Dialog):
         def added(counts: tuple[int, int]) -> None:
             new, existing = counts
             parts = [
-                f"{new} dosya eklendi" if new else "",
-                f"{existing} dosya zaten kütüphanendeydi" if existing else "",
+                f"Added {count(new, 'file')}" if new else "",
+                f"{count(existing, 'file')} already in your library" if existing else "",
             ]
             self.app.say(", ".join(part for part in parts if part) + ".")
             self.app.library_changed()
             self.dismiss(None)
 
-        self._background("Dosyalar taranıyor…", lambda: library.find_audio(path), found)
+        self._background("Scanning files…", lambda: library.find_audio(path), found)
 
 
 def valid_folder(values: list[str]) -> Path:
     if not values[0]:
-        raise ValueError("Klasör boş olamaz.")
+        raise ValueError("The folder cannot be empty.")
     folder = Path(values[0]).expanduser()
     if not folder.is_absolute():
-        raise ValueError("Tam yol yaz, örneğin ~/Müzik.")
+        raise ValueError("Enter a full path, for example ~/Music.")
     try:
         folder.mkdir(parents=True, exist_ok=True)
     except OSError as error:
-        raise ValueError(f"Bu klasör kullanılamıyor: {error.strerror}") from None
+        raise ValueError(f"This folder cannot be used: {error.strerror}") from None
     return folder
 
 
 class HelpDialog(Dialog):
-    BINDINGS = [("question_mark,q", "cancel", "Kapat")]
+    BINDINGS = [("question_mark,q", "cancel", "Close")]
 
     def compose(self) -> ComposeResult:
         text = Text()

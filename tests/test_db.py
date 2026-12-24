@@ -30,7 +30,7 @@ def test_same_file_or_video_cannot_be_added_twice(db):
 
 def test_known_youtube_ids(db):
     db.add_track("A", youtube_id="aaaaaaaaaaa")
-    db.add_track("yerel", path="/m/a.mp3")
+    db.add_track("local", path="/m/a.mp3")
     assert db.known_youtube_ids(["aaaaaaaaaaa", "bbbbbbbbbbb"]) == {"aaaaaaaaaaa"}
 
 
@@ -66,17 +66,17 @@ def test_deleting_track_removes_it_from_playlists(db):
 
 
 def test_playlist_names(db):
-    rock = db.create_playlist("  Rock   Klasikleri ")
-    assert db.playlist(rock).name == "Rock Klasikleri"
+    rock = db.create_playlist("  Rock   Classics ")
+    assert db.playlist(rock).name == "Rock Classics"
     with pytest.raises(InvalidName):
-        db.create_playlist("rock klasikleri")
+        db.create_playlist("rock classics")
     with pytest.raises(InvalidName):
         db.create_playlist("   ")
-    db.rename_playlist(rock, "ROCK Klasikleri")  # kendi adının harflerini değiştirebilir
+    db.rename_playlist(rock, "ROCK Classics")  # may change the case of its own name
     pop = db.create_playlist("Pop")
     with pytest.raises(InvalidName):
-        db.rename_playlist(pop, "rock klasikleri")
-    assert [p.name for p in db.playlists()] == ["ROCK Klasikleri", "Pop"]
+        db.rename_playlist(pop, "rock classics")
+    assert [p.name for p in db.playlists()] == ["ROCK Classics", "Pop"]
 
 
 def test_move_track_and_playlist(db):
@@ -90,9 +90,9 @@ def test_move_track_and_playlist(db):
     db.add_to_playlist(mix, db.add_track("D"))
     assert titles(db, mix) == ["A", "C", "B", "D"]
 
-    other = db.create_playlist("Diğer")
+    other = db.create_playlist("Other")
     assert db.move_playlist(other, -1)
-    assert [p.name for p in db.playlists()] == ["Diğer", "Mix"]
+    assert [p.name for p in db.playlists()] == ["Other", "Mix"]
 
 
 def test_sorting_ignores_case_and_accents(db):
@@ -103,7 +103,7 @@ def test_sorting_ignores_case_and_accents(db):
     assert titles(db, mix) == ["cam", "Çiçek", "Dağ", "zil"]
     db.sort_playlist(mix, "duration", reverse=True)
     assert titles(db, mix) == ["Çiçek", "cam", "zil", "Dağ"]
-    assert titles(db) == ["zil", "Çiçek", "cam", "Dağ"]  # kütüphane sırası ayrı
+    assert titles(db) == ["zil", "Çiçek", "cam", "Dağ"]  # the library has its own order
     db.library_sort = ("artist", False)
     assert titles(db) == ["Dağ", "cam", "zil", "Çiçek"]
 
@@ -111,44 +111,44 @@ def test_sorting_ignores_case_and_accents(db):
 def test_download_states(db):
     track_id = db.add_track("?", youtube_id="aaaaaaaaaaa", status=QUEUED, folder="/m")
     assert [t.id for t in db.queued_tracks()] == [track_id]
-    db.set_error(track_id, "Video gizli.")
-    assert (db.track(track_id).status, db.track(track_id).error) == (ERROR, "Video gizli.")
+    db.set_error(track_id, "The video is private.")
+    assert (db.track(track_id).status, db.track(track_id).error) == (ERROR, "The video is private.")
     assert db.queued_tracks() == []
     db.set_queued(track_id)
     assert db.track(track_id).error is None
-    db.set_metadata(track_id, "Başlık", "Sanatçı", 12)
+    db.set_metadata(track_id, "Title", "Artist", 12)
     db.set_ready(track_id, "/m/a.opus")
     track = db.track(track_id)
-    assert (track.status, track.title, track.path, track.duration) == (READY, "Başlık", "/m/a.opus", 12)
+    assert (track.status, track.title, track.path, track.duration) == (READY, "Title", "/m/a.opus", 12)
 
 
 def test_user_edit_survives_download_metadata(db):
-    track_id = db.add_track("ham başlık", youtube_id="aaaaaaaaaaa", status=QUEUED)
-    db.edit_track(track_id, "Benim adım", "Ben")
-    db.set_metadata(track_id, "YouTube adı", "Kanal", 99)
+    track_id = db.add_track("raw title", youtube_id="aaaaaaaaaaa", status=QUEUED)
+    db.edit_track(track_id, "My name", "Me")
+    db.set_metadata(track_id, "YouTube name", "Channel", 99)
     track = db.track(track_id)
-    assert (track.title, track.artist, track.duration) == ("Benim adım", "Ben", 99)
+    assert (track.title, track.artist, track.duration) == ("My name", "Me", 99)
 
 
 def test_settings_survive_reopen(tmp_path):
     db = Database(tmp_path / "x" / "hum.db")
     assert db.get("volume", 80) == 80
     db.set("volume", 35)
-    db.set("folder", "/müzik")
+    db.set("folder", "/music")
     db.close()
     db = Database(tmp_path / "x" / "hum.db")
-    assert (db.get("volume"), db.get("folder")) == (35, "/müzik")
+    assert (db.get("volume"), db.get("folder")) == (35, "/music")
     db.close()
 
 
 def test_failed_transaction_changes_nothing(db):
     with pytest.raises(RuntimeError):
         with db.transaction():
-            db.create_playlist("Yarım")
+            db.create_playlist("Half")
             raise RuntimeError
     assert db.playlists() == []
-    db.create_playlist("Tam")
-    assert [p.name for p in db.playlists()] == ["Tam"]
+    db.create_playlist("Whole")
+    assert [p.name for p in db.playlists()] == ["Whole"]
 
 
 def test_use_from_many_threads(db):

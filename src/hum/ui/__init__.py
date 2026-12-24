@@ -1,1 +1,1 @@
-"""Textual arayüzü."""
+"""The Textual user interface."""

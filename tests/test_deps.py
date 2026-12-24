@@ -9,7 +9,7 @@ from hum import deps
         ("Linux", "arch", "sudo pacman -S mpv ffmpeg"),
         ("Linux", "debian", "sudo apt install libmpv2 ffmpeg"),
         ("Linux", "fedora", "sudo dnf install mpv-libs ffmpeg-free"),
-        ("Linux", None, "paket yöneticisiyle"),
+        ("Linux", None, "package manager"),
         ("Darwin", None, "brew install mpv ffmpeg"),
         ("Windows", None, "winget install Gyan.FFmpeg"),
         ("Windows", None, "libmpv-2.dll"),

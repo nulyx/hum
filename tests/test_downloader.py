@@ -13,15 +13,15 @@ ONE = Video("aaaaaaaaaaa", "Tarkan - Kuzu Kuzu (Official Video)", "netd müzik",
 def wait_until(condition, timeout=5):
     end = time.monotonic() + timeout
     while not condition():
-        assert time.monotonic() < end, "zaman aşımı"
+        assert time.monotonic() < end, "timed out"
         time.sleep(0.005)
 
 
 def fake_fetch(video_id, folder, audio_format, on_info, on_progress, cancelled):
-    on_info(Video(video_id, f"Sanatçı - Şarkı {video_id[0]} [4K]", "Kanal", 100))
+    on_info(Video(video_id, f"Artist - Song {video_id[0]} [4K]", "Channel", 100))
     on_progress(0.5)
     path = folder / f"{video_id}.{'mp3' if audio_format == 'mp3' else 'opus'}"
-    path.write_bytes(b"ses")
+    path.write_bytes(b"audio")
     return path
 
 
@@ -44,12 +44,12 @@ def make(db, tmp_path):
 def test_download_ends_in_target_folder(db, make, tmp_path):
     mix = db.create_playlist("Mix")
     downloader = make()
-    assert downloader.add([ONE], mix, tmp_path / "müzik") == (1, 0)
+    assert downloader.add([ONE], mix, tmp_path / "music") == (1, 0)
     wait_until(lambda: not downloader.progress())
     (track,) = db.tracks(mix)
     assert track.status == READY
-    assert track.path == str(tmp_path / "müzik" / "Sanatçı - Şarkı a.opus")
-    assert (tmp_path / "müzik" / "Sanatçı - Şarkı a.opus").read_bytes() == b"ses"
+    assert track.path == str(tmp_path / "music" / "Artist - Song a.opus")
+    assert (tmp_path / "music" / "Artist - Song a.opus").read_bytes() == b"audio"
     assert list((tmp_path / "work").iterdir()) == []
 
 
@@ -72,10 +72,10 @@ def test_missing_file_is_downloaded_again(db, make, tmp_path):
     downloader = make()
     downloader.add([ONE], None, tmp_path)
     wait_until(lambda: not downloader.progress())
-    (tmp_path / "Sanatçı - Şarkı a.opus").unlink()
+    (tmp_path / "Artist - Song a.opus").unlink()
     assert downloader.add([ONE], None, tmp_path) == (1, 0)
     wait_until(lambda: not downloader.progress())
-    assert (tmp_path / "Sanatçı - Şarkı a.opus").exists()
+    assert (tmp_path / "Artist - Song a.opus").exists()
 
 
 def test_at_most_three_at_once(make, tmp_path):
@@ -97,7 +97,7 @@ def test_at_most_three_at_once(make, tmp_path):
     wait_until(lambda: running == WORKERS)
     time.sleep(0.05)
     assert most == WORKERS == 3
-    assert sum(value is None for value in downloader.progress().values()) == 4  # sırada
+    assert sum(value is None for value in downloader.progress().values()) == 4  # waiting
     gate.set()
     wait_until(lambda: not downloader.progress())
     assert len(list(tmp_path.glob("*.opus"))) == 7
@@ -115,7 +115,7 @@ def test_error_and_retry(db, make, tmp_path):
     downloader.add([ONE], None, tmp_path)
     wait_until(lambda: not downloader.progress())
     (track,) = db.tracks()
-    assert (track.status, track.error) == (ERROR, "Video gizli.")
+    assert (track.status, track.error) == (ERROR, "The video is private.")
     fail = False
     downloader.retry(track.id)
     wait_until(lambda: not downloader.progress())
@@ -126,19 +126,19 @@ def test_cancelled_download_leaves_nothing(db, make, tmp_path):
     started = threading.Event()
 
     def fetch(video_id, folder, audio_format, on_info, on_progress, cancelled):
-        (folder / "yarım.part").write_bytes(b"x")
+        (folder / "half.part").write_bytes(b"x")
         started.set()
         wait_until(cancelled)
         raise Cancelled
 
     downloader = make(fetch)
-    downloader.add([ONE], None, tmp_path / "müzik")
+    downloader.add([ONE], None, tmp_path / "music")
     started.wait(5)
     track_id = db.tracks()[0].id
     downloader.cancel(track_id)
     db.delete_track(track_id)
     wait_until(lambda: list((tmp_path / "work").iterdir()) == [])
-    assert not (tmp_path / "müzik").exists()
+    assert not (tmp_path / "music").exists()
 
 
 def test_unfinished_downloads_resume_on_next_start(db, make, tmp_path):
@@ -162,7 +162,7 @@ def test_unfinished_downloads_resume_on_next_start(db, make, tmp_path):
 
 def test_same_name_gets_a_number(db, make, tmp_path):
     def fetch(video_id, folder, audio_format, on_info, on_progress, cancelled):
-        on_info(Video(video_id, "Aynı Ad", "Kanal"))
+        on_info(Video(video_id, "Same Name", "Channel"))
         path = folder / "x.m4a"
         path.write_bytes(b"x")
         return path
@@ -171,7 +171,7 @@ def test_same_name_gets_a_number(db, make, tmp_path):
     downloader.add([Video(letter * 11, letter) for letter in "abc"], None, tmp_path)
     wait_until(lambda: not downloader.progress())
     assert sorted(p.name for p in tmp_path.glob("*.m4a")) == [
-        "Kanal - Aynı Ad (2).m4a", "Kanal - Aynı Ad (3).m4a", "Kanal - Aynı Ad.m4a",
+        "Channel - Same Name (2).m4a", "Channel - Same Name (3).m4a", "Channel - Same Name.m4a",
     ]  # fmt: skip
 
 
@@ -186,16 +186,16 @@ def test_mp3_setting(db, make, tmp_path):
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [
-        ("ERROR: [youtube] x: Video unavailable. This video has been removed by the uploader", "kaldırılmış"),
+        ("ERROR: [youtube] x: Video unavailable. This video has been removed by the uploader", "was removed"),
         (
             "ERROR: [youtube] x: Sign in to confirm your age. This video may be inappropriate for some users.",
-            "yaş sınırlı",
+            "age-restricted",
         ),
-        ("ERROR: [youtube] x: Sign in to confirm you’re not a bot.", "geçici olarak engelledi"),
-        ("<urlopen error [Errno -3] Temporary failure in name resolution>", "İnternet bağlantısı"),
-        ("ERROR: unable to download video data: HTTP Error 403: Forbidden", "güncellemeyi dene"),
-        ("The read operation timed out", "zaman aşımı"),
-        ("ERROR: [youtube] aaaaaaaaaaa: Something odd; please report this issue", "Beklenmeyen hata: Something odd"),
+        ("ERROR: [youtube] x: Sign in to confirm you’re not a bot.", "temporarily blocking"),
+        ("<urlopen error [Errno -3] Temporary failure in name resolution>", "No internet"),
+        ("ERROR: unable to download video data: HTTP Error 403: Forbidden", "try updating"),
+        ("The read operation timed out", "timed out"),
+        ("ERROR: [youtube] aaaaaaaaaaa: Something odd; please report this issue", "Unexpected error: Something odd"),
     ],
 )
 def test_errors_are_explained(raw, expected):
@@ -203,4 +203,4 @@ def test_errors_are_explained(raw, expected):
 
 
 def test_unwritable_folder_is_explained():
-    assert explain(PermissionError(13, "Permission denied", "/kök")) == "Klasöre yazılamıyor: /kök"
+    assert explain(PermissionError(13, "Permission denied", "/root")) == "Cannot write to the folder: /root"

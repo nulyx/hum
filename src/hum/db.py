@@ -1,7 +1,7 @@
-"""SQLite veritabanı: şarkılar, listeler ve ayarlar.
+"""SQLite database: tracks, playlists and settings.
 
-Tek bağlantı bir kilitle korunur; arayüz ve indirme iş parçacıkları aynı
-Database nesnesini güvenle paylaşabilir.
+A single connection is guarded by a lock, so the UI and the download threads
+can safely share the same Database object.
 """
 
 from __future__ import annotations
@@ -17,13 +17,13 @@ from pathlib import Path
 from typing import Any
 
 READY = "ready"
-QUEUED = "queued"  # sırada ya da iniyor
+QUEUED = "queued"  # waiting or downloading
 ERROR = "error"
 
 SORT_KEYS = ("title", "artist", "duration", "added")
 
-# AUTOINCREMENT: silinen bir kimlik yeniden kullanılmasın; süren bir indirme başka
-# bir şarkıyı kendisi sanmasın
+# AUTOINCREMENT: never reuse a deleted id, so that a running download cannot mistake
+# another track for its own
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS tracks (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -66,8 +66,8 @@ class Track:
     youtube_id: str | None
     status: str
     error: str | None
-    folder: str | None  # indirilecek klasör
-    edited: bool  # başlığı/sanatçıyı kullanıcı düzenledi, indirme üzerine yazmasın
+    folder: str | None  # where to download to
+    edited: bool  # title/artist edited by the user, a download must not overwrite them
 
     @property
     def label(self) -> str:
@@ -82,11 +82,11 @@ class Playlist:
 
 
 class InvalidName(ValueError):
-    """Liste adı boş ya da zaten kullanılıyor."""
+    """The playlist name is empty or already taken."""
 
 
 def sort_text(text: str) -> str:
-    """Büyük/küçük harf ve aksan farkını yok sayan sıralama anahtarı."""
+    """Sort key that ignores case and accents."""
     text = unicodedata.normalize("NFKD", text.replace("ı", "i"))
     return "".join(c for c in text if not unicodedata.combining(c)).casefold()
 
@@ -101,7 +101,7 @@ def _sort_value(track: Track, key: str) -> tuple:
         return (track.duration or 0, title)
     if key == "added":
         return (track.id,)
-    raise ValueError(f"bilinmeyen sıralama: {key}")
+    raise ValueError(f"unknown sort key: {key}")
 
 
 _TRACK_COLUMNS = "t.id, t.title, t.artist, t.duration, t.path, t.youtube_id, t.status, t.error, t.folder, t.edited"
@@ -128,7 +128,7 @@ class Database:
 
     @contextmanager
     def transaction(self) -> Iterator[None]:
-        """Bloktaki yazmaların hepsi ya olur ya hiç olmaz. İç içe kullanılabilir."""
+        """All writes in the block happen, or none do. Can be nested."""
         with self._lock:
             if self._in_transaction:
                 yield
@@ -157,7 +157,7 @@ class Database:
         with self._lock:
             return self._conn.execute(sql, args)
 
-    # --- şarkılar ---
+    # --- tracks ---
 
     def add_track(
         self,
@@ -195,12 +195,12 @@ class Database:
         return _track(row) if row else None
 
     def known_youtube_ids(self, ids: Iterable[str]) -> set[str]:
-        """Verilen kimliklerden kütüphanede olanlar."""
+        """The given ids that are already in the library."""
         known = {row[0] for row in self._all("SELECT youtube_id FROM tracks WHERE youtube_id IS NOT NULL")}
         return known.intersection(ids)
 
     def tracks(self, playlist_id: int | None = None) -> list[Track]:
-        """Bir listenin şarkıları; playlist_id None ise bütün kütüphane."""
+        """Tracks of a playlist, or the whole library if playlist_id is None."""
         if playlist_id is not None:
             rows = self._all(
                 f"SELECT {_TRACK_COLUMNS} FROM tracks t JOIN playlist_tracks pt ON pt.track_id = t.id"
@@ -217,11 +217,11 @@ class Database:
         return [_track(row) for row in rows]
 
     def edit_track(self, track_id: int, title: str, artist: str) -> None:
-        """Kullanıcının düzenlemesi; sonradan biten indirme bunu değiştirmez."""
+        """An edit by the user; a download that finishes later does not change it."""
         self._run("UPDATE tracks SET title = ?, artist = ?, edited = 1 WHERE id = ?", title, artist, track_id)
 
     def set_metadata(self, track_id: int, title: str, artist: str, duration: float | None) -> None:
-        """İndirmeden gelen bilgi; kullanıcının düzenlediği ada dokunmaz."""
+        """Details from a download; names edited by the user are left alone."""
         self._run(
             "UPDATE tracks SET title = CASE WHEN edited THEN title ELSE ? END,"
             " artist = CASE WHEN edited THEN artist ELSE ? END,"
@@ -245,10 +245,10 @@ class Database:
         self._run("UPDATE tracks SET status = ?, error = NULL, path = NULL WHERE id = ?", QUEUED, track_id)
 
     def delete_track(self, track_id: int) -> None:
-        """Şarkıyı kütüphaneden ve bütün listelerden çıkarır. Dosyaya dokunmaz."""
+        """Remove the track from the library and every playlist. The file is not touched."""
         self._run("DELETE FROM tracks WHERE id = ?", track_id)
 
-    # --- listeler ---
+    # --- playlists ---
 
     def playlists(self) -> list[Playlist]:
         rows = self._all(
@@ -264,10 +264,10 @@ class Database:
     def _valid_name(self, name: str, ignore_id: int | None = None) -> str:
         name = " ".join(name.split())
         if not name:
-            raise InvalidName("Liste adı boş olamaz.")
+            raise InvalidName("The playlist name cannot be empty.")
         for playlist_id, existing in self._all("SELECT id, name FROM playlists"):
             if playlist_id != ignore_id and existing.casefold() == name.casefold():
-                raise InvalidName(f"“{existing}” adında bir liste zaten var.")
+                raise InvalidName(f"There is already a playlist named “{existing}”.")
         return name
 
     def create_playlist(self, name: str) -> int:
@@ -285,7 +285,7 @@ class Database:
             self._run("UPDATE playlists SET name = ? WHERE id = ?", name, playlist_id)
 
     def delete_playlist(self, playlist_id: int) -> None:
-        """Listeyi siler; içindeki şarkılar kütüphanede kalır."""
+        """Delete the playlist; its tracks stay in the library."""
         self._run("DELETE FROM playlists WHERE id = ?", playlist_id)
 
     def move_playlist(self, playlist_id: int, delta: int) -> bool:
@@ -298,7 +298,7 @@ class Database:
             return True
 
     def add_to_playlist(self, playlist_id: int, track_id: int) -> bool:
-        """Şarkıyı listenin sonuna ekler. Zaten listedeyse False döner."""
+        """Append the track to the playlist. Returns False if it is already there."""
         with self.transaction():
             if playlist_id in self.playlists_with(track_id):
                 return False
@@ -339,7 +339,7 @@ class Database:
                 track_id,
             )
 
-    # --- ayarlar ---
+    # --- settings ---
 
     def get(self, key: str, default: Any = None) -> Any:
         row = self._one("SELECT value FROM settings WHERE key = ?", key)
@@ -350,7 +350,7 @@ class Database:
 
     @property
     def library_sort(self) -> tuple[str, bool]:
-        """“Tüm şarkılar” görünümünün sırası: (anahtar, ters mi)."""
+        """Order of the “All songs” view: (key, reversed)."""
         key, reverse = self.get("library_sort", ["added", False])
         return key, reverse
 
@@ -360,7 +360,7 @@ class Database:
 
 
 def _shift(items: list[int], item: int, delta: int) -> bool:
-    """Öğeyi listede kaydırır; yeri değişmediyse False döner."""
+    """Shift the item within the list. Returns False if it did not move."""
     if item not in items:
         return False
     old = items.index(item)

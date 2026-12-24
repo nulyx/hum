@@ -1,4 +1,4 @@
-"""mpv üzerinden ses çalma. Arayüzü ve veritabanını bilmez."""
+"""Audio playback through mpv. Knows nothing about the UI or the database."""
 
 from __future__ import annotations
 
@@ -10,18 +10,18 @@ from pathlib import Path
 from .paths import DATA_DIR
 
 _AO_INIT_FAILED = -14  # MPV_ERROR_AO_INIT_FAILED
-AUDIO_DEVICE_ERROR = "Ses aygıtı açılamadı."
+AUDIO_DEVICE_ERROR = "The audio device could not be opened."
 
 
 def load_mpv():
-    """python-mpv'yi yükler; libmpv bulunamazsa OSError fırlatır."""
+    """Load python-mpv; raises OSError if libmpv cannot be found."""
     if sys.platform == "darwin":
-        # Homebrew klasörleri, Homebrew dışı Python'ların arama yolunda değil
+        # Homebrew's folder is not on the search path of a non-Homebrew Python
         known = os.environ.get("DYLD_FALLBACK_LIBRARY_PATH", "/usr/local/lib:/usr/lib")
         if "/opt/homebrew/lib" not in known:
             os.environ["DYLD_FALLBACK_LIBRARY_PATH"] = f"/opt/homebrew/lib:{known}"
     elif os.name == "nt" and str(DATA_DIR) not in os.environ["PATH"]:
-        # kullanıcı libmpv-2.dll dosyasını buraya koyabilir
+        # the user may put libmpv-2.dll here
         os.environ["PATH"] = f"{DATA_DIR}{os.pathsep}{os.environ['PATH']}"
     import mpv
 
@@ -29,10 +29,10 @@ def load_mpv():
 
 
 class Player:
-    """on_end(entry, error), şarkı kendiliğinden bitince mpv'nin iş parçacığında çağrılır.
+    """on_end(entry, error) is called on mpv's thread when a track ends by itself.
 
-    entry, play()'in döndürdüğü numaradır; geç gelen eski bir "bitti" haberini
-    ayırt etmeye yarar. error, sorunsuz bitişte None'dır.
+    entry is the number returned by play(); it tells a late "ended" event of an
+    earlier track apart. error is None if the track ended normally.
     """
 
     def __init__(self, on_end: Callable[[int, str | None], None], volume: int = 80, **options) -> None:
@@ -41,7 +41,7 @@ class Player:
         self.position = 0.0
         self.duration: float | None = None
         self.paused = False
-        self.entry: int | None = None  # yüklü dosya, yoksa None
+        self.entry: int | None = None  # the loaded file, or None
         self._volume = volume
         self._mpv = mpv.MPV(vid="no", ytdl=False, volume=volume, volume_max=100, audio_client_name="hum", **options)
         self._mpv.observe_property("time-pos", self._position_changed)
@@ -57,7 +57,7 @@ class Player:
                 if data.error == _AO_INIT_FAILED:
                     message = AUDIO_DEVICE_ERROR
                 else:
-                    message = "Dosya çalınamadı (bozuk ya da desteklenmeyen biçim)."
+                    message = "The file could not be played (broken or unsupported format)."
                 self._on_end(data.playlist_entry_id, message)
 
     def _position_changed(self, _name: str, value: float | None) -> None:
@@ -94,7 +94,7 @@ class Player:
         try:
             self._mpv.command("seek", seconds, "relative")
         except SystemError:
-            pass  # dosya henüz açılıyor
+            pass  # the file is still being opened
 
     @property
     def volume(self) -> int:

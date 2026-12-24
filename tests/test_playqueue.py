@@ -35,8 +35,8 @@ def test_repeat():
     assert queue.next() == 1
     assert queue.previous() == 2
     assert queue.cycle_repeat() == "one"
-    assert queue.next(finished=True) == 2  # kendiliğinden bitince aynı şarkı
-    assert queue.next() == 1  # n tuşu yine de ilerler
+    assert queue.next(finished=True) == 2  # the same track when it ends by itself
+    assert queue.next() == 1  # the n key still moves on
     assert queue.cycle_repeat() == "off"
 
 

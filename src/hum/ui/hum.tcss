@@ -92,12 +92,12 @@ Shortcuts {
     margin: 0 2;
 }
 
-/* bildirimler çalan şarkı çubuğunu örtmesin */
+/* keep notifications off the now playing bar */
 ToastRack {
     margin-bottom: 4;
 }
 
-/* açılır pencereler */
+/* dialogs */
 
 Dialog {
     align: center middle;
@@ -117,6 +117,7 @@ Dialog {
 
 .dialog.wide {
     width: 100;
+    max-height: 100%;
 }
 
 #target, #status {
@@ -125,8 +126,15 @@ Dialog {
     padding: 0 1;
 }
 
-ResultList {
+/* a long folder path must not push the hints out of the dialog */
+#target {
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
+.dialog ResultList {
     margin-top: 1;
+    max-height: 42vh;
 }
 
 .dialog .title {
@@ -162,9 +170,10 @@ ResultList {
     border: tall $primary;
 }
 
+/* leave room for the title and the hints, even on a terminal with 24 lines */
 .dialog OptionList {
     height: auto;
-    max-height: 16;
+    max-height: 45vh;
     border: none;
     padding: 0;
     background: $surface;

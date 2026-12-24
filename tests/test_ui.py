@@ -1,4 +1,4 @@
-"""Arayüz testleri. Ses çalmak yerine sahte bir oynatıcı kullanılır."""
+"""UI tests. A fake player is used instead of playing sound."""
 
 import itertools
 
@@ -45,13 +45,13 @@ def app(db):
 
 @pytest.fixture
 def songs(db, tmp_path):
-    """Mix listesinde A, B, C; dosyaları gerçekten var."""
+    """A, B and C in the playlist Mix; their files really exist."""
     mix = db.create_playlist("Mix")
     ids = []
     for name in "ABC":
         path = tmp_path / f"{name}.mp3"
         path.write_bytes(b"x")
-        ids.append(db.add_track(name, "Sanatçı", 100, path))
+        ids.append(db.add_track(name, "Artist", 100, path))
         db.add_to_playlist(mix, ids[-1])
     db.set("last_playlist", mix)
     return mix, ids
@@ -81,13 +81,13 @@ async def test_play_next_previous_and_finish(app, songs):
         assert app.playing_id == a and app.player.paused
         old_entry = app.player.entry
         await pilot.press("n")
-        app.player.on_end(old_entry, None)  # gecikmiş eski haber şarkı atlatmaz
+        app.player.on_end(old_entry, None)  # a late event of the old track does not skip a song
         await pilot.pause()
         assert app.playing_id == b
         app.player.finish()
         await pilot.pause()
         assert app.playing_id == c
-        await pilot.press("n")  # son şarkıda n çalmayı kesmez
+        await pilot.press("n")  # n on the last song does not stop playback
         assert app.playing_id == c
         app.player.finish()
         await pilot.pause()
@@ -115,7 +115,7 @@ async def test_playback_stops_after_repeated_errors(app, db, songs):
         await pilot.press("r", "enter")
         for _ in range(5):
             if app.player.entry:
-                app.player.finish("bozuk")
+                app.player.finish("broken")
             await pilot.pause()
         assert app.playing_id is None
         assert len(app.player.played) == 3
@@ -136,7 +136,7 @@ async def test_edit_rejects_empty_title(app, db, songs):
         await pilot.pause()
         await pilot.press("e", "backspace", "enter")
         await pilot.pause()
-        assert app.screen is not app.main  # pencere açık kaldı
+        assert app.screen is not app.main  # the dialog stayed open
         await pilot.press("escape")
         assert names(db, songs[0]) == "ABC"
 
@@ -153,14 +153,14 @@ async def test_remove_only_affects_the_playlist(app, db, songs, tmp_path):
 async def test_delete_asks_first(app, db, songs, tmp_path):
     async with app.run_test() as pilot:
         await pilot.pause()
-        await pilot.press("D", "enter")  # varsayılan seçenek: Vazgeç
+        await pilot.press("D", "enter")  # default choice: Cancel
         await pilot.pause()
         assert names(db) == "ABC"
-        await pilot.press("D", "down", "enter")  # yalnızca kütüphaneden
+        await pilot.press("D", "down", "enter")  # from the library only
         await pilot.pause()
         assert names(db) == "BC"
         assert (tmp_path / "A.mp3").exists()
-        await pilot.press("D", "down", "down", "enter")  # dosyayla birlikte
+        await pilot.press("D", "down", "down", "enter")  # together with the file
         await pilot.pause()
         assert names(db) == "C"
         assert not (tmp_path / "B.mp3").exists()
@@ -180,10 +180,10 @@ async def test_move_and_sort(app, db, songs):
 async def test_playlist_lifecycle_from_sidebar(app, db, songs):
     async with app.run_test() as pilot:
         await pilot.pause()
-        await pilot.press("shift+tab", "down", "enter")  # + yeni liste
+        await pilot.press("shift+tab", "down", "enter")  # + new playlist
         await pilot.press(*"mix", "enter")
         await pilot.pause()
-        assert len(db.playlists()) == 1  # aynı adla açılmaz
+        assert len(db.playlists()) == 1  # no second list with the same name
         await pilot.press("2", "enter")
         await pilot.pause()
         assert [p.name for p in db.playlists()] == ["Mix", "mix2"]
@@ -202,7 +202,7 @@ async def test_playlist_lifecycle_from_sidebar(app, db, songs):
 
 
 async def test_add_to_another_playlist(app, db, songs):
-    other = db.create_playlist("Diğer")
+    other = db.create_playlist("Other")
     async with app.run_test() as pilot:
         await pilot.pause()
         await pilot.press("a", "down", "enter")
@@ -212,13 +212,13 @@ async def test_add_to_another_playlist(app, db, songs):
 
 
 async def test_brackets_in_names_are_shown(app, db):
-    db.create_playlist("Sabah [chill]")
+    db.create_playlist("Morning [chill]")
     db.add_track("Yellow [Live]", "Coldplay")
     async with app.run_test(size=(100, 24)) as pilot:
         await pilot.pause()
         svg = app.export_screenshot().replace("&#160;", " ")
         assert "Yellow [Live]" in svg
-        assert "Sabah [chill]" in svg
+        assert "Morning [chill]" in svg
 
 
 def test_formatting():

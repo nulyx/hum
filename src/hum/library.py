@@ -1,4 +1,4 @@
-"""Bilgisayardaki ses dosyaları: bulma, etiket okuma/yazma, kütüphaneye ekleme."""
+"""Local audio files: finding them, reading/writing tags, adding them to the library."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ _TRACK_NUMBER = re.compile(r"^\d{1,3}\s*[.\-_)]\s+")
 
 
 def find_audio(path: Path) -> list[Path]:
-    """Dosyanın kendisi ya da klasördeki (alt klasörler dahil) ses dosyaları."""
+    """The file itself, or the audio files in the folder and its subfolders."""
     if path.is_file():
         return [path] if path.suffix.lower() in AUDIO_SUFFIXES else []
     found = []
@@ -34,12 +34,12 @@ def find_audio(path: Path) -> list[Path]:
 
 
 def read_tags(path: Path) -> tuple[str, str, float | None]:
-    """(başlık, sanatçı, süre). Etiket yoksa dosya adından tahmin eder."""
+    """(title, artist, duration). Guesses from the file name if there are no tags."""
     title = artist = ""
     duration = None
     try:
         audio = mutagen.File(path, easy=True)
-    except Exception:  # bozuk dosyalarda mutagen çok çeşitli hatalar verebiliyor
+    except Exception:  # mutagen raises all kinds of errors on broken files
         audio = None
     if audio is not None:
         duration = getattr(audio.info, "length", None) or None
@@ -63,14 +63,14 @@ def _first(audio: mutagen.FileType, *keys: str) -> str:
 
 
 def write_tags(path: Path, title: str, artist: str) -> bool:
-    """Etiketleri dosyaya yazar. Biçim desteklemiyorsa ya da yazılamıyorsa False."""
+    """Write the tags to the file. False if the format or the file does not allow it."""
     try:
         audio = mutagen.File(path, easy=True)
         if audio is None:
             return False
         if audio.tags is None:
             audio.add_tags()
-        if hasattr(audio.tags, "getall"):  # WAV ve AIFF ham ID3 kullanır
+        if hasattr(audio.tags, "getall"):  # WAV and AIFF use raw ID3
             audio.tags.setall("TIT2", [TIT2(encoding=3, text=title)])
             audio.tags.setall("TPE1", [TPE1(encoding=3, text=artist)])
         else:
@@ -83,7 +83,7 @@ def write_tags(path: Path, title: str, artist: str) -> bool:
 
 
 def import_files(db: Database, paths: list[Path], playlist_id: int | None = None) -> tuple[int, int]:
-    """Dosyaları kopyalamadan, bulundukları yerden ekler. (yeni, zaten olan) döndürür."""
+    """Add the files from where they are, without copying. Returns (new, already known)."""
     new = 0
     for path in paths:
         path = path.resolve()

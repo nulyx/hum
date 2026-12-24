@@ -1,94 +1,125 @@
 # hum
 
-Terminalde çalışan müzik çalar. YouTube'dan arayıp indirir, bilgisayarındaki dosyaları çalar, listeler tutar.
+A music player for the terminal. It searches and downloads from YouTube, plays the files on your computer and keeps playlists.
 
-Kullanmak için terminale yalnızca `hum` yaz. Arama, indirme, liste yönetimi ve ayarlar dahil her şey uygulamanın içinde.
+To use it, just type `hum`. Searching, downloading, playlists and settings all happen inside the app.
 
-## Kurulum
+## Installation
 
-Python 3.11 veya üstü, mpv ve ffmpeg gerekir.
+You need Python 3.11 or newer, mpv and ffmpeg.
 
-**1. mpv ve ffmpeg**
+**1. mpv and ffmpeg**
 
-| Sistem | Komut |
+| System | Command |
 | --- | --- |
 | Arch | `sudo pacman -S mpv ffmpeg` |
 | Debian, Ubuntu | `sudo apt install libmpv2 ffmpeg` |
 | Fedora | `sudo dnf install mpv-libs ffmpeg-free` |
 | macOS | `brew install mpv ffmpeg` |
-| Windows | `winget install Gyan.FFmpeg`, mpv için aşağıya bak |
+| Windows | `winget install Gyan.FFmpeg`, see below for mpv |
 
-Windows'ta mpv kitaplığı elle eklenir: [mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake/releases) sayfasından `mpv-dev-x86_64-….7z` dosyasını indir, içindeki `libmpv-2.dll` dosyasını `%LOCALAPPDATA%\hum` klasörüne koy.
+On Windows the mpv library is added by hand: download `mpv-dev-x86_64-….7z` from [mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake/releases) and put the `libmpv-2.dll` file inside it into the folder `%LOCALAPPDATA%\hum`.
 
-Eksik bir şey varsa `hum` açılırken ne kurman gerektiğini söyler.
+If something is missing, `hum` tells you what to install when it starts.
 
-**2. hum**
+**2. pipx**
+
+pipx installs hum in its own environment and makes the `hum` command available everywhere.
+
+| System | Command |
+| --- | --- |
+| Arch | `sudo pacman -S python-pipx` |
+| Debian, Ubuntu | `sudo apt install pipx` |
+| Fedora | `sudo dnf install pipx` |
+| macOS | `brew install pipx` |
+| Windows | `py -m pip install --user pipx` |
+
+**3. hum**
 
 ```sh
 pipx install git+https://github.com/nulyx/hum.git
+pipx ensurepath
 ```
 
-Depoyu indirdiysen klasörün içinde `pipx install .` da olur.
+On Windows, write `py -m pipx` instead of `pipx`. If you have cloned the repository, `pipx install .` inside the folder works too.
 
-## Şarkı ekleme
+Now open a new terminal and type:
 
-`/` tuşu tek bir kutu açar. Ne yazdığına göre davranır:
+```sh
+hum
+```
 
-| Yazdığın | Olan |
+### If the terminal cannot find `hum`
+
+pipx puts the command into `~/.local/bin` (`%USERPROFILE%\.local\bin` on Windows), and the terminal only finds it if that folder is on your `PATH`. `pipx ensurepath` takes care of this, but only terminals opened afterwards notice the change. If it still does not work, add the folder yourself:
+
+| Shell | What to do |
 | --- | --- |
-| YouTube video linki | İndirme hemen başlar |
-| YouTube oynatma listesi linki | Kaç şarkı ineceğini gösterir, onay ister |
-| Düz yazı | YouTube'da arar, ilk 10 sonucu gösterir. Boşluk ile seç, Enter ile indir |
-| Dosya veya klasör yolu | Bilgisayarındaki ses dosyalarını ekler. Dosyayı terminale sürükleyebilirsin |
+| bash | add `export PATH="$HOME/.local/bin:$PATH"` to `~/.bashrc` |
+| zsh | add `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc` |
+| fish | run `fish_add_path ~/.local/bin` once |
 
-Şarkılar açık olan listeye eklenir. Başka bir liste veya klasör için pencere açıkken `Ctrl+T` tuşuna bas.
+`pipx list` shows whether hum is installed and where its command is.
 
-Bir oynatma listesinin içinden kopyalanan video linki (`watch?v=…&list=…`) tek şarkı sayılır. Listenin tamamı için `playlist?list=…` linkini kullan.
+## Adding songs
 
-## Kısayollar
+The `/` key opens a single box. What happens depends on what you type:
 
-| Tuş | İş |
+| You enter | Result |
 | --- | --- |
-| `/` | şarkı ekle |
-| `Enter` | çal |
-| `Boşluk` | duraklat, devam et |
-| `n` `p` | sonraki, önceki |
-| `←` `→` | 5 saniye sar |
-| `+` `-` | ses |
-| `s` | karıştır |
-| `r` | tekrar: kapalı, tümü, tek şarkı |
-| `a` | listeye ekle |
-| `e` | başlığı ve sanatçıyı düzenle |
-| `d` | listeden çıkar, dosya kalır |
-| `D` | kütüphaneden veya diskten sil, onay ister |
-| `t` | başarısız indirmeyi tekrar dene |
-| `o` | sırala |
-| `Shift+↑` `Shift+↓` | listede taşı |
-| `Tab` | listeler ve şarkılar arasında geç |
-| `,` | ayarlar: indirme biçimi (özgün veya MP3) ve klasörü |
-| `?` | yardım |
-| `q` | çıkış |
+| Link to a YouTube video | The download starts right away |
+| Link to a YouTube playlist | Shows how many songs will be downloaded and asks first |
+| Plain text | Searches YouTube and shows the first 10 results. Select with Space, download with Enter |
+| Path of a file or folder | Adds the audio files on your computer. You can drag a file onto the terminal |
 
-Soldaki listelerdeyken `e` listeyi yeniden adlandırır, `d` listeyi siler (şarkılar kalır), `Shift+↑` `Shift+↓` listenin yerini değiştirir.
+Songs are added to the open playlist. To choose another playlist or folder, press `Ctrl+T` while the dialog is open.
 
-## Bilmekte fayda var
+A video link copied from within a playlist (`watch?v=…&list=…`) counts as a single song. For the whole playlist, use the `playlist?list=…` link.
 
-- Bir şarkı birden çok listede olabilir, diskte tek kopyası durur.
-- İndirilenler müzik klasöründeki `hum` klasörüne gider. Bilgisayarından eklediğin dosyalar kopyalanmaz, bulundukları yerden çalınır.
-- `e` ile yaptığın düzenleme dosyanın etiketlerine de yazılır.
-- İndirme sürerken çıkarsan bir sonraki açılışta kaldığı yerden devam eder.
+## Shortcuts
 
-## Sorun giderme
+| Key | Action |
+| --- | --- |
+| `/` | add songs |
+| `Enter` | play |
+| `Space` | pause, resume |
+| `n` `p` | next, previous |
+| `←` `→` | seek 5 seconds |
+| `+` `-` | volume |
+| `s` | shuffle |
+| `r` | repeat: off, all, one song |
+| `a` | add to a playlist |
+| `e` | edit title and artist |
+| `d` | remove from the playlist, keeps the file |
+| `D` | delete from the library or from disk, asks first |
+| `t` | retry a failed download |
+| `o` | sort |
+| `Shift+↑` `Shift+↓` | move within the playlist |
+| `Tab` | switch between playlists and songs |
+| `,` | settings: download format (original or MP3) and folder |
+| `?` | help |
+| `q` | quit |
 
-**İndirmeler birden hata vermeye başladı.** YouTube sık değişir, çoğu zaman yt-dlp'yi güncellemek yeter:
+While the playlists on the left are focused, `e` renames the playlist, `d` deletes it (the songs stay) and `Shift+↑` `Shift+↓` move it.
+
+## Good to know
+
+- A song can be in several playlists, but there is only one copy on disk.
+- Downloads go to the `hum` folder inside your music folder. Files you add from your computer are not copied, they are played from where they are.
+- Edits made with `e` are also written to the file's tags.
+- If you quit during a download, it continues where it left off on the next start.
+
+## Troubleshooting
+
+**Downloads suddenly started to fail.** YouTube changes often, and updating yt-dlp is usually enough:
 
 ```sh
 pipx runpip hum install -U "yt-dlp[default,deno]"
 ```
 
-**hum'u güncellemek:** `pipx upgrade hum`
+**Updating hum:** `pipx upgrade hum`
 
-## Geliştirme
+## Development
 
 ```sh
 python -m venv .venv
@@ -96,13 +127,13 @@ python -m venv .venv
 .venv/bin/pytest
 ```
 
-| Modül | Görev |
+| Module | Purpose |
 | --- | --- |
-| `db.py` | SQLite: şarkılar, listeler, ayarlar |
-| `player.py`, `playqueue.py` | mpv ile çalma, çalma sırası |
-| `downloader.py`, `youtube.py` | indirme kuyruğu, yt-dlp |
-| `links.py`, `titles.py` | girişi tanıma, başlık temizleme |
-| `library.py` | yerel dosyalar ve etiketler |
-| `ui/` | Textual arayüzü |
+| `db.py` | SQLite: tracks, playlists, settings |
+| `player.py`, `playqueue.py` | playback with mpv, play queue |
+| `downloader.py`, `youtube.py` | download queue, yt-dlp |
+| `links.py`, `titles.py` | recognizing the input, cleaning titles |
+| `library.py` | local files and tags |
+| `ui/` | Textual interface |
 
-Linux'ta Python 3.11 ve 3.14 ile denendi. macOS ve Windows desteği yazıldı ama bu sistemlerde henüz denenmedi.
+Tested on Linux with Python 3.11 and 3.14. macOS and Windows support is written but has not been tested on those systems yet.

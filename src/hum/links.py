@@ -1,4 +1,4 @@
-"""Ekleme kutusuna yazılanın ne olduğunu anlar: link, dosya yolu ya da arama."""
+"""Works out what was typed into the add box: a link, a file path or a search."""
 
 from __future__ import annotations
 
@@ -11,11 +11,11 @@ from urllib.request import url2pathname
 
 class Kind(Enum):
     EMPTY = "empty"
-    VIDEO = "video"  # value: video kimliği
-    PLAYLIST = "playlist"  # value: oynatma listesi kimliği
-    PATH = "path"  # value: dosya ya da klasör yolu
-    SEARCH = "search"  # value: aranacak metin
-    UNSUPPORTED = "unsupported"  # value: kullanıcıya gösterilecek açıklama
+    VIDEO = "video"  # value: video id
+    PLAYLIST = "playlist"  # value: playlist id
+    PATH = "path"  # value: path of a file or folder
+    SEARCH = "search"  # value: text to search for
+    UNSUPPORTED = "unsupported"  # value: explanation to show to the user
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,7 +51,7 @@ def parse(text: str) -> Query:
 
 
 def _as_path(text: str) -> str | None:
-    """Terminale sürüklenen dosyalar tırnaklı, ters bölülü ya da file:// olarak gelebilir."""
+    """Files dragged onto the terminal may arrive quoted, backslash-escaped or as file://."""
     if len(text) > 2 and text[0] == text[-1] and text[0] in "'\"":
         inner = text[1:-1]
         return inner if _PATH.match(inner) else None
@@ -60,7 +60,7 @@ def _as_path(text: str) -> str | None:
         return url2pathname(parts.path) if "%" in parts.path else unquote(parts.path)
     if not _PATH.match(text):
         return None
-    if text[0] in "/~.":  # "\ " gibi kabuk kaçışları; Windows yollarında ters bölüye dokunulmaz
+    if text[0] in "/~.":  # shell escapes such as "\ "; backslashes in Windows paths are kept
         text = re.sub(r"\\([\s'\"()\[\]&;!$`\\])", r"\1", text)
     return text
 
@@ -81,7 +81,7 @@ def _is_youtube(text: str) -> bool:
 
 def _parse_url(url: str) -> Query:
     if not _is_youtube(url):
-        return Query(Kind.UNSUPPORTED, "Yalnızca YouTube linkleri destekleniyor.")
+        return Query(Kind.UNSUPPORTED, "Only YouTube links are supported.")
     parts = _split(url)
     query = parse_qs(parts.query)
     segments = [segment for segment in parts.path.split("/") if segment]
@@ -90,7 +90,7 @@ def _parse_url(url: str) -> Query:
     if parts.hostname.lower() in _SHORT_HOSTS:
         video = segments[0] if segments else None
     elif segments[:1] == ["watch"]:
-        # "list" de olsa tek video sayılır: link, listenin içinden çalarken kopyalanmıştır
+        # a single video even with "list": the link was copied while playing from a playlist
         video = query.get("v", [None])[0]
     elif len(segments) >= 2 and segments[0] in ("shorts", "live", "embed", "v"):
         video = segments[1]
@@ -100,4 +100,4 @@ def _parse_url(url: str) -> Query:
     playlist = query.get("list", [None])[0]
     if playlist and _LIST_ID.fullmatch(playlist) and segments[:1] in (["playlist"], ["watch"]):
         return Query(Kind.PLAYLIST, playlist)
-    return Query(Kind.UNSUPPORTED, "Bu link bir şarkıya ya da oynatma listesine ait değil.")
+    return Query(Kind.UNSUPPORTED, "This link does not point to a song or a playlist.")

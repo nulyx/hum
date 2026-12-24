@@ -1,10 +1,10 @@
-"""YouTube başlığından "Official Video", "4K" gibi ekleri atar, sanatçı ve şarkıyı ayırır."""
+"""Strips noise such as "Official Video" or "4K" from YouTube titles and splits artist and title."""
 
 from __future__ import annotations
 
 import re
 
-# Tek başına ek sayılan sözler. Uzun olanlar önce denenir.
+# Phrases that are always noise, in English and Turkish. Longer ones are tried first.
 _PHRASES = [
     r"(?:the\s+)?official\s+(?:music\s+|lyrics?\s+|audio\s+|hd\s+|4k\s+)*(?:video(?:\s*clip)?|audio|clip|visuali[sz]er|lyrics?|mv|m/v)",
     r"(?:resmi|orijinal|original)\s+(?:müzik\s+|music\s+)?(?:video(?:su)?|klip|klibi|video\s*klip|ses|audio)",
@@ -21,7 +21,7 @@ _PHRASES = [
     r"m/v",
     r"official",
 ]
-# Yalnızca parantez içinde ya da "|" ile ayrılmışken ek sayılan sözler
+# Words that are noise only in brackets or when separated by "|"
 _WEAK = [
     r"music",
     r"video",
@@ -53,12 +53,12 @@ _CHANNEL_SUFFIX = re.compile(r"\s+(?:official(?:\s+channel)?|resmi(?:\s+kanal[ı
 
 
 def _only_noise(text: str) -> bool:
-    """Metin yalnızca eklerden mi oluşuyor? Boş metin ek sayılmaz."""
+    """Is the text nothing but noise? Empty text does not count as noise."""
     if not text.strip():
         return False
     rest = _PHRASE.sub(" ", text)
     if rest == text and not _WEAK_WORD.search(re.sub(r"\d{4}|\b(?:and|in|ve)\b", " ", text)):
-        return False  # "(1999)" ya da "(in)" tek başına ek değildir
+        return False  # "(1999)" or "(in)" alone is not noise
     return _EMPTY.fullmatch(_WEAK_WORD.sub(" ", rest)) is not None
 
 
@@ -83,7 +83,7 @@ def _tidy(text: str) -> str:
 
 
 def clean_text(text: str) -> str:
-    """Başlıktaki ekleri atar. Geriye bir şey kalmıyorsa özgün metni döndürür."""
+    """Strip the noise from a title. Returns the original text if nothing would be left."""
     result = _BRACKETS.sub(_clean_bracket, text)
     parts = [part for part in re.split(r"\s*[|｜]\s*|\s+//\s+", result) if part.strip()]
     kept = [part for part in parts if not _only_noise(part)]
@@ -114,21 +114,21 @@ def _same(a: str, b: str) -> bool:
 
 
 def split_title(raw: str, channel: str = "") -> tuple[str, str]:
-    """(sanatçı, şarkı) döndürür. Başlıkta sanatçı yoksa kanal adı kullanılır."""
+    """Return (artist, title). Falls back to the channel name if the title has no artist."""
     text = clean_text(raw)
     artist = clean_channel(channel)
     if _TOPIC.search(channel):
-        return artist, text  # YouTube'un sanatçı kanallarında başlık yalnızca şarkıdır
+        return artist, text  # on YouTube's artist channels the title is just the song
     parts = _DASH.split(text, maxsplit=1)
     if len(parts) == 2:
         left, right = _tidy(parts[0]), _tidy(parts[1])
         if left and right:
-            # "Şarkı - Sanatçı, Konuk" biçimi: kanal adı sağdakiyle aynıysa yer değiştir
+            # "Title - Artist, Guest": swap if the channel name matches the right side
             first = re.split(r"\s*[,&]\s*", right)[0]
             swapped = _same(right, artist) or _same(first, artist)
             return (right, left) if swapped else (left, right)
     left, colon, right = text.partition(": ")
-    # "Kevin MacLeod: Sneaky" ve kanal "Kevin MacLeod Archive"
+    # "Kevin MacLeod: Sneaky" from the channel "Kevin MacLeod Archive"
     if colon and right.strip() and len(_simple(left)) > 2 and _simple(artist).startswith(_simple(left)):
         return left.strip(), _tidy(right)
     quoted = _QUOTED.match(text)  # M83 'Midnight City'

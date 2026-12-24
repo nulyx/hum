@@ -1,5 +1,5 @@
 # Plan
 
-Planlanan özellikler. Tamamlanan özellik buradan silinip `DEVLOG.md` dosyasına yazılır.
+Planned features. When a feature is finished it is removed from here and logged in `DEVLOG.md`.
 
-- [ ] macOS ve Windows'ta deneme
+- [ ] Try it on macOS and Windows

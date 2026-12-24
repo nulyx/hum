@@ -1,4 +1,4 @@
-"""Açılış denetimi: mpv ve ffmpeg yoksa işletim sistemine göre kurulum talimatı."""
+"""Startup check: install instructions for this system if mpv or ffmpeg is missing."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import shutil
 from .paths import DATA_DIR
 from .player import load_mpv
 
-# dağıtım ailesi -> (kurulum komutu, mpv kitaplığının paketi, ffmpeg paketi)
+# distribution family -> (install command, mpv library package, ffmpeg package)
 _LINUX = {
     "arch": ("sudo pacman -S", "mpv", "ffmpeg"),
     "debian": ("sudo apt install", "libmpv2", "ffmpeg"),
@@ -19,11 +19,11 @@ _LINUX = {
 
 
 def missing() -> list[str]:
-    """Eksik olanlar: "mpv" ve/veya "ffmpeg"."""
+    """What is missing: "mpv" and/or "ffmpeg"."""
     result = []
     try:
         load_mpv()
-    except (OSError, AttributeError):  # AttributeError: libmpv çok eski
+    except (OSError, AttributeError):  # AttributeError: libmpv is too old
         result.append("mpv")
     if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
         result.append("ffmpeg")
@@ -42,43 +42,43 @@ def linux_family() -> str | None:
 
 
 def instructions(names: list[str], system: str, family: str | None = None) -> str:
-    """Eksikler için kurulum metni. system, platform.system() değeridir."""
-    lines = [f"hum'un çalışması için şunlar eksik: {', '.join(names)}", ""]
+    """Install text for the missing parts. system is the value of platform.system()."""
+    lines = [f"hum needs the following, which could not be found: {', '.join(names)}", ""]
     if system == "Darwin":
-        lines += ["Homebrew ile kur (https://brew.sh):", "", f"    brew install {' '.join(names)}"]
+        lines += ["Install with Homebrew (https://brew.sh):", "", f"    brew install {' '.join(names)}"]
     elif system == "Windows":
         if "ffmpeg" in names:
-            lines += ["ffmpeg için PowerShell'de:", "", "    winget install Gyan.FFmpeg", ""]
+            lines += ["For ffmpeg, in PowerShell:", "", "    winget install Gyan.FFmpeg", ""]
         if "mpv" in names:
             lines += [
-                "mpv kitaplığı (libmpv-2.dll) için:",
+                "For the mpv library (libmpv-2.dll):",
                 "",
-                "    1. https://github.com/shinchiro/mpv-winbuild-cmake/releases adresinden",
-                "       mpv-dev-x86_64-... .7z dosyasını indir (ARM işlemcide mpv-dev-aarch64-...).",
-                "    2. İçindeki libmpv-2.dll dosyasını şu klasöre koy:",
+                "    1. From https://github.com/shinchiro/mpv-winbuild-cmake/releases download",
+                "       mpv-dev-x86_64-... .7z (mpv-dev-aarch64-... on ARM).",
+                "    2. Put the libmpv-2.dll file inside it into this folder:",
                 f"       {DATA_DIR}",
                 "",
             ]
-        lines.append("Sonra yeni bir terminal açıp yeniden dene.")
+        lines.append("Then open a new terminal and try again.")
         return "\n".join(lines)
     elif family in _LINUX:
         command, mpv_package, ffmpeg_package = _LINUX[family]
         packages = {"mpv": mpv_package, "ffmpeg": ffmpeg_package}
-        lines += ["Şu komutla kur:", "", f"    {command} {' '.join(packages[name] for name in names)}"]
+        lines += ["Install with:", "", f"    {command} {' '.join(packages[name] for name in names)}"]
         if family == "debian" and "mpv" in names:
-            lines += ["", "libmpv2 bulunamazsa (Ubuntu 22.04 ve öncesi) yerine libmpv1 kur."]
+            lines += ["", "If libmpv2 is not found (Ubuntu 22.04 and older), install libmpv1 instead."]
     else:
-        lines.append("Dağıtımının paket yöneticisiyle mpv (libmpv) ve ffmpeg paketlerini kur.")
-    lines += ["", "Sonra yeniden hum yaz."]
+        lines.append("Install mpv (libmpv) and ffmpeg with your distribution's package manager.")
+    lines += ["", "Then run hum again."]
     return "\n".join(lines)
 
 
 def check() -> str | None:
-    """Her şey kuruluysa None, değilse ekrana yazılacak talimat."""
+    """None if everything is installed, otherwise the instructions to print."""
     names = missing()
     if not names:
         return None
     system = platform.system()
     if system == "Windows" and "mpv" in names:
-        DATA_DIR.mkdir(parents=True, exist_ok=True)  # kullanıcı dosyayı koyabilsin
+        DATA_DIR.mkdir(parents=True, exist_ok=True)  # so the user can put the file there
     return instructions(names, system, linux_family() if system == "Linux" else None)

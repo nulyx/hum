@@ -1,7 +1,7 @@
-"""Ana ekranın parçaları: listeler, şarkı tablosu, çalan şarkı çubuğu.
+"""Parts of the main screen: playlists, song table and the now playing bar.
 
-Şarkı adları her yerde Text/Content olarak verilir; düz str verilseydi Textual
-"[Live]" gibi köşeli parantezleri biçimlendirme sanıp yutardı.
+Song names are always passed as Text/Content; in a plain str Textual would take
+square brackets such as "[Live]" for markup and swallow them.
 """
 
 from __future__ import annotations
@@ -27,8 +27,12 @@ def format_time(seconds: float | None) -> str:
     return f"{hours}:{minutes:02}:{secs:02}" if hours else f"{minutes}:{secs:02}"
 
 
+def count(number: int, noun: str) -> str:
+    return f"{number} {noun}" if number == 1 else f"{number} {noun}s"
+
+
 def fit(text: str, width: int) -> str:
-    """Metni tam olarak verilen genişliğe getirir; uzunsa … ile keser."""
+    """Make the text exactly this wide, cutting it with … if it is too long."""
     if cell_len(text) <= width:
         return set_cell_size(text, width)
     return set_cell_size(text, max(0, width - 1)) + "…"
@@ -39,30 +43,30 @@ def key_hints(pairs: Iterable[tuple[str, str]]) -> Text:
 
 
 class Sidebar(OptionList):
-    """Solda: Tüm şarkılar, listeler, + yeni liste."""
+    """Left side: All songs, the playlists, + new playlist."""
 
     ALL = "all"
     NEW = "new"
 
     def show(self, total: int, playlists: Iterable[Playlist], selected: int | None) -> None:
-        options = [Option(self._row("Tüm şarkılar", total), id=self.ALL)]
+        options = [Option(self._row("All songs", total), id=self.ALL)]
         options += [Option(self._row(p.name, p.count), id=str(p.id)) for p in playlists]
-        options.append(Option(Text("+ yeni liste", style="dim"), id=self.NEW))
+        options.append(Option(Text("+ new playlist", style="dim"), id=self.NEW))
         with self.prevent(OptionList.OptionHighlighted):
             self.clear_options()
             self.add_options(options)
             self.highlighted = self.get_option_index(self.ALL if selected is None else str(selected))
 
-    def _row(self, name: str, count: int) -> Text:
-        width = (self.scrollable_content_region.width or 24) - 2  # seçenek iç boşluğu
-        number = str(count)
+    def _row(self, name: str, total: int) -> Text:
+        width = (self.scrollable_content_region.width or 24) - 2  # padding of an option
+        number = str(total)
         return Text.assemble(fit(name, width - len(number) - 1), " ", (number, "dim"), no_wrap=True)
 
 
 class SongTable(DataTable[Text]):
-    """Sağda: seçili listenin şarkıları."""
+    """Right side: the songs of the selected playlist."""
 
-    _FIXED = {"mark": 1, "duration": 7, "download": 9}
+    _FIXED = {"mark": 1, "duration": 7, "download": 10}
 
     def __init__(self, **kwargs) -> None:
         super().__init__(cursor_type="row", **kwargs)
@@ -74,7 +78,7 @@ class SongTable(DataTable[Text]):
 
     @property
     def track_id(self) -> int | None:
-        """İmlecin üzerindeki şarkı."""
+        """The track under the cursor."""
         if 0 <= self.cursor_row < len(self._tracks):
             return self._tracks[self.cursor_row].id
         return None
@@ -107,17 +111,17 @@ class SongTable(DataTable[Text]):
     def _rebuild(self, cursor_id: int | None, cursor_row: int) -> None:
         width = self.scrollable_content_region.width
         if not width:
-            return  # henüz yerleşmedi; ilk Resize kurar
+            return  # not laid out yet; the first Resize builds it
         self._built_width = width
         scroll_y = self.scroll_y
         self.clear(columns=True)
         flexible = max(20, width - sum(self._FIXED.values()) - 2 * self.cell_padding * 5)
         title_width = flexible * 3 // 5
         self.add_column("", width=self._FIXED["mark"], key="mark")
-        self.add_column("Başlık", width=title_width, key="title")
-        self.add_column("Sanatçı", width=flexible - title_width, key="artist")
-        self.add_column(Text("Süre", justify="right"), width=self._FIXED["duration"], key="duration")
-        self.add_column(Text("İndirme", justify="right"), width=self._FIXED["download"], key="download")
+        self.add_column("Title", width=title_width, key="title")
+        self.add_column("Artist", width=flexible - title_width, key="artist")
+        self.add_column(Text("Length", justify="right"), width=self._FIXED["duration"], key="duration")
+        self.add_column(Text("Download", justify="right"), width=self._FIXED["download"], key="download")
         self._shown = {track.id: self._cells(track) for track in self._tracks}
         for track in self._tracks:
             self.add_row(*self._shown[track.id], key=str(track.id))
@@ -141,7 +145,7 @@ class SongTable(DataTable[Text]):
         playing = track.id == self._playing
         style = "bold #e8b26a" if playing else "" if track.status == READY else "dim"
         if track.status == ERROR:
-            download = Text("hata", style="#e06c75", justify="right")
+            download = Text("failed", style="#e06c75", justify="right")
         else:
             download = Text(self._progress.get(track.id, ""), style="#8fb573", justify="right")
 
@@ -158,9 +162,9 @@ class SongTable(DataTable[Text]):
 
 
 class NowPlaying(Widget):
-    """Altta: çalan şarkı, ilerleme çubuğu, ses, karıştırma ve tekrar durumu."""
+    """Bottom: current track, progress bar, volume, shuffle and repeat state."""
 
-    REPEAT = {"off": "kapalı", "all": "tümü", "one": "tek şarkı"}
+    REPEAT = {"off": "off", "all": "all", "one": "one song"}
 
     def __init__(self, **kwargs) -> None:
         super().__init__(**kwargs)
@@ -186,14 +190,14 @@ class NowPlaying(Widget):
         width = self.content_size.width
         modes = key_hints(
             [
-                ("+-", f"ses {volume}"),
-                ("s", f"karıştır: {'açık' if shuffle else 'kapalı'}"),
-                ("r", f"tekrar: {self.REPEAT[repeat]}"),
+                ("+-", f"volume {volume}"),
+                ("s", f"shuffle: {'on' if shuffle else 'off'}"),
+                ("r", f"repeat: {self.REPEAT[repeat]}"),
             ]
         )
         room = max(0, width - len(modes) - 2)
         if track is None:
-            top = Text(fit("Çalan şarkı yok", room), style="dim")
+            top = Text(fit("Nothing playing", room), style="dim")
         else:
             icon = "Ⅱ " if paused else "▶ "
             top = Text(fit(f"{icon}{track.title}" + (f"  {track.artist}" if track.artist else ""), room))
@@ -208,20 +212,20 @@ class NowPlaying(Widget):
 
 
 class Shortcuts(Widget):
-    """En alttaki kısayol satırı. Dar ekranda sığmayanları atar; ? ve q hep kalır."""
+    """The line of shortcuts at the bottom. Drops what does not fit; ? and q always stay."""
 
     MAIN = [
-        ("/", "ekle"),
-        ("boşluk", "duraklat"),
-        ("n p", "sonraki/önceki"),
-        ("a", "listeye ekle"),
-        ("e", "düzenle"),
-        ("d", "çıkar"),
-        ("o", "sırala"),
-        ("← →", "sar"),
-        (",", "ayarlar"),
+        ("/", "add"),
+        ("space", "pause"),
+        ("n p", "next/previous"),
+        ("a", "add to playlist"),
+        ("e", "edit"),
+        ("d", "remove"),
+        ("o", "sort"),
+        ("← →", "seek"),
+        (",", "settings"),
     ]
-    ALWAYS = [("?", "yardım"), ("q", "çıkış")]
+    ALWAYS = [("?", "help"), ("q", "quit")]
 
     def render(self) -> Text:
         for count in range(len(self.MAIN), -1, -1):

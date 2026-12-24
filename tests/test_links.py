@@ -19,7 +19,7 @@ ID = "dQw4w9WgXcQ"
         f"https://www.youtube.com/shorts/{ID}",
         f"https://www.youtube.com/live/{ID}?feature=share",
         f"https://www.youtube.com/embed/{ID}",
-        f"https://www.youtube.com/watch?v={ID}&list=PL12345&index=3",  # liste içinden tek video
+        f"https://www.youtube.com/watch?v={ID}&list=PL12345&index=3",  # a single video from within a playlist
         f"  https://youtu.be/{ID}  ",
     ],
 )
@@ -47,10 +47,10 @@ def test_playlist_links(url):
     [
         "https://www.youtube.com/@tarkan",
         "https://www.youtube.com/",
-        "https://www.youtube.com/watch?v=kisa",
+        "https://www.youtube.com/watch?v=short",
         "https://open.spotify.com/track/123",
         "https://youtube.com.example.org/watch?v=dQw4w9WgXcQ",
-        "https://[bozuk",
+        "https://[broken",
     ],
 )
 def test_other_links_are_refused(url):
@@ -68,7 +68,7 @@ def test_other_links_are_refused(url):
         "...Baby One More Time",
         "P.S. I Love You",
         "'Heroes'",
-        "youtube.com nedir",
+        "what is youtube.com",
         "dQw4w9WgXcQ",
     ],
 )
@@ -80,15 +80,15 @@ def test_plain_text_is_a_search(text):
 @pytest.mark.parametrize(
     ("text", "path"),
     [
-        ("/müzik/a b.mp3", "/müzik/a b.mp3"),
-        ("~/Müzik", "~/Müzik"),
+        ("/musique été/a b.mp3", "/musique été/a b.mp3"),
+        ("~/Musique été", "~/Musique été"),
         ("./a.mp3", "./a.mp3"),
-        ("'/müzik/a b.mp3'", "/müzik/a b.mp3"),
-        (r"/müzik/a\ b\ \(1\).mp3", "/müzik/a b (1).mp3"),
+        ("'/musique été/a b.mp3'", "/musique été/a b.mp3"),
+        (r"/musique été/a\ b\ \(1\).mp3", "/musique été/a b (1).mp3"),
         ("file:///m/a%20b.mp3", "/m/a b.mp3"),
-        (r"C:\Müzik\a.mp3", r"C:\Müzik\a.mp3"),
-        (r'"C:\Müzik\a b.mp3"', r"C:\Müzik\a b.mp3"),
-        (r"\\sunucu\müzik", r"\\sunucu\müzik"),
+        (r"C:\Musique été\a.mp3", r"C:\Musique été\a.mp3"),
+        (r'"C:\Musique été\a b.mp3"', r"C:\Musique été\a b.mp3"),
+        (r"\\server\musique été", r"\\server\musique été"),
     ],
 )
 def test_paths(text, path):

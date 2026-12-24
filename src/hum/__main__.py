@@ -1,4 +1,4 @@
-"""Giriş noktası: `hum`."""
+"""Entry point: `hum`."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import sys
 
 def main() -> int:
     if len(sys.argv) > 1:
-        print("hum seçenek ya da alt komut almaz. Yalnızca hum yaz; her şey uygulamanın içinde.", file=sys.stderr)
+        print("hum takes no options or subcommands. Just run hum; everything happens inside the app.", file=sys.stderr)
         return 2
 
     from . import deps

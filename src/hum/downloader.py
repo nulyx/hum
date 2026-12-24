@@ -1,7 +1,7 @@
-"""İndirme kuyruğu: arka planda en fazla 3 eşzamanlı indirme.
+"""Download queue: at most 3 downloads at a time, in the background.
 
-Sıradaki işler veritabanında "queued" olarak durur; uygulama kapanırsa bir
-sonraki açılışta kaldığı yerden sürer.
+Pending jobs are stored as "queued" in the database, so if the app is closed
+they continue where they left off on the next start.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ WORKERS = 3
 
 
 class Downloader:
-    """on_change(track_id), kayıt değişince indirme iş parçacığında çağrılır."""
+    """on_change(track_id) is called on a download thread when a track's record changes."""
 
     def __init__(
         self,
@@ -38,7 +38,7 @@ class Downloader:
         self._on_change = on_change
         self._fetch = fetch
         self._queue: queue.SimpleQueue[int | None] = queue.SimpleQueue()
-        self._active: dict[int, float | None] = {}  # None: sırada, 0-1: iniyor, 1: dönüştürülüyor
+        self._active: dict[int, float | None] = {}  # None: waiting, 0-1: downloading, 1: converting
         self._finish_lock = threading.Lock()
         self._stopping = False
         self._threads = [threading.Thread(target=self._work, daemon=True) for _ in range(WORKERS)]
@@ -50,7 +50,7 @@ class Downloader:
             thread.start()
 
     def stop(self) -> None:
-        """Süren indirmeleri keser; yarım kalanlar sonraki açılışta sürer."""
+        """Interrupt running downloads; unfinished ones continue on the next start."""
         self._stopping = True
         for _ in self._threads:
             self._queue.put(None)
@@ -63,7 +63,7 @@ class Downloader:
         return self._active.copy()
 
     def add(self, videos: Iterable[Video], playlist_id: int | None, folder: Path) -> tuple[int, int]:
-        """Videoları sıraya alır. (inecek, zaten kütüphanede olan) sayısını döndürür."""
+        """Queue the videos. Returns the counts of (to download, already in the library)."""
         to_fetch, existing = [], 0
         with self._db.transaction():
             for video in videos:
@@ -104,7 +104,7 @@ class Downloader:
     def _work(self) -> None:
         while (track_id := self._queue.get()) is not None and not self._stopping:
             if track_id not in self._active:
-                continue  # sıradayken iptal edildi
+                continue  # cancelled while waiting
             try:
                 self._download(track_id)
             except Cancelled:
@@ -154,8 +154,8 @@ class Downloader:
         shutil.rmtree(folder, ignore_errors=True)
 
     def _finish(self, track_id: int, source: Path) -> None:
-        """Dosyayı etiketleyip "Sanatçı - Şarkı" adıyla hedef klasöre taşır."""
-        with self._finish_lock:  # aynı adlı iki şarkı aynı anda bitebilir
+        """Tag the file and move it to the target folder as "Artist - Title"."""
+        with self._finish_lock:  # two tracks with the same name may finish at once
             track = self._db.track(track_id)
             if track is None:
                 raise Cancelled
@@ -165,12 +165,12 @@ class Downloader:
             target = unique_path(folder, safe_filename(track.label), source.suffix)
             shutil.move(source, target)
             self._db.set_ready(track_id, target)
-            if self._db.track(track_id) is None:  # tam taşınırken silindi
+            if self._db.track(track_id) is None:  # deleted right while it was being moved
                 target.unlink(missing_ok=True)
 
 
 def needs_download(track: Track) -> bool:
-    """YouTube şarkısının dosyası yok ve inmiyor mu?"""
+    """Is this a YouTube track whose file is missing and not being downloaded?"""
     if track.youtube_id is None or track.status == QUEUED:
         return False
     return track.status == ERROR or (track.status == READY and not Path(track.path).exists())

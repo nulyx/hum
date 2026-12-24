@@ -1,4 +1,4 @@
-"""Uygulama ve ana ekran: tuşları veritabanına ve oynatıcıya bağlar."""
+"""The app and its main screen: connects the keys to the database and the player."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from ..player import AUDIO_DEVICE_ERROR, Player
 from ..playqueue import PlayQueue
 from ..youtube import MP3, ORIGINAL, Video
 from .dialogs import AddDialog, ChoiceDialog, FormDialog, HelpDialog, Target, valid_folder
-from .widgets import NowPlaying, Shortcuts, Sidebar, SongTable, format_time
+from .widgets import NowPlaying, Shortcuts, Sidebar, SongTable, count, format_time
 
 THEME = Theme(
     name="hum",
@@ -39,8 +39,8 @@ THEME = Theme(
     dark=True,
 )
 
-SORTS = [("Başlık", "title"), ("Sanatçı", "artist"), ("Süre", "duration"), ("Eklenme zamanı", "added")]
-MAX_FAILURES = 3  # art arda bu kadar dosya çalınamazsa dur
+SORTS = [("Title", "title"), ("Artist", "artist"), ("Length", "duration"), ("Date added", "added")]
+MAX_FAILURES = 3  # stop after this many files in a row fail to play
 
 
 class MainScreen(Screen):
@@ -49,7 +49,7 @@ class MainScreen(Screen):
         Binding("space", "toggle_pause"),
         Binding("n", "next"),
         Binding("p", "previous"),
-        # tablo ve listeler bu tuşları kendileri kullanmasın diye öncelikli
+        # priority, so that the table and the lists do not take these keys
         Binding("left", "seek(-5)", priority=True),
         Binding("right", "seek(5)", priority=True),
         Binding("shift+up", "move(-1)", priority=True),
@@ -73,7 +73,7 @@ class MainScreen(Screen):
 
     def __init__(self) -> None:
         super().__init__()
-        self.playlist_id: int | None = None  # açık liste; None: Tüm şarkılar
+        self.playlist_id: int | None = None  # the open playlist; None: All songs
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="body"):
@@ -87,7 +87,7 @@ class MainScreen(Screen):
     def on_mount(self) -> None:
         self.sidebar = self.query_one(Sidebar)
         self.songs = self.query_one(SongTable)
-        self.sidebar.border_title = "Listeler"
+        self.sidebar.border_title = "Playlists"
         last = self.app.db.get("last_playlist")
         if last is not None and self.app.db.playlist(last):
             self.playlist_id = last
@@ -95,10 +95,10 @@ class MainScreen(Screen):
         self.call_after_refresh(self.reload)
         self.set_interval(0.25, self.tick)
 
-    # --- görünüm ---
+    # --- view ---
 
     def reload(self) -> None:
-        """Listeleri ve şarkıları veritabanından yeniden çizer."""
+        """Redraw the playlists and tracks from the database."""
         db = self.app.db
         playlist = None if self.playlist_id is None else db.playlist(self.playlist_id)
         if playlist is None:
@@ -109,14 +109,14 @@ class MainScreen(Screen):
         self.songs.show(tracks, self.app.playing_id, self.app.progress())
 
         main = self.query_one("#main")
-        main.border_title = (playlist.name if playlist else "Tüm şarkılar").replace("[", r"\[")
+        main.border_title = (playlist.name if playlist else "All songs").replace("[", r"\[")
         length = sum(track.duration or 0 for track in tracks)
-        main.border_subtitle = f"{len(tracks)} şarkı · {format_time(length)}" if tracks else ""
+        main.border_subtitle = f"{count(len(tracks), 'song')} · {format_time(length)}" if tracks else ""
         main.set_class(not tracks, "-empty")
         self.query_one("#empty", Static).update(
-            "Bu liste boş.\n\nŞarkı eklemek için / tuşuna bas\nya da başka bir listedeki şarkıda a tuşunu kullan."
+            "This playlist is empty.\n\nPress / to add songs,\nor press a on a song in another list."
             if playlist
-            else "Henüz şarkı yok.\n\nEklemek için / tuşuna bas."
+            else "No songs yet.\n\nPress / to add some."
         )
 
     def tick(self) -> None:
@@ -137,7 +137,7 @@ class MainScreen(Screen):
         )
         self.songs.update_progress(app.progress())
 
-    # --- seçim ---
+    # --- selection ---
 
     def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:
         if event.option_id in (None, Sidebar.NEW):
@@ -163,7 +163,7 @@ class MainScreen(Screen):
                 then(playlist_id)
 
         self.app.push_screen(
-            FormDialog("Yeni liste", [("Ad", "")], lambda values: self.app.db.create_playlist(values[0])), created
+            FormDialog("New playlist", [("Name", "")], lambda values: self.app.db.create_playlist(values[0])), created
         )
 
     def current_track(self) -> Track | None:
@@ -179,16 +179,16 @@ class MainScreen(Screen):
         elif track.status == ERROR:
             self.show_error(track)
         else:
-            self.app.say(f"“{track.title}” henüz iniyor.")
+            self.app.say(f"“{track.title}” is still downloading.")
 
     def show_error(self, track: Track) -> None:
         failed = [t.id for t in self.app.db.tracks() if t.status == ERROR]
-        choices = [("Tekrar dene", [track.id])]
+        choices = [("Try again", [track.id])]
         if len(failed) > 1:
-            choices.append((f"Bütün hatalı indirmeleri tekrar dene ({len(failed)})", failed))
-        choices.append(("Kapat", []))
+            choices.append((f"Retry all failed downloads ({len(failed)})", failed))
+        choices.append(("Close", []))
         self.app.push_screen(
-            ChoiceDialog("İndirilemedi", choices, f"{track.label}\n\n{track.error}"),
+            ChoiceDialog("Download failed", choices, f"{track.label}\n\n{track.error}"),
             lambda ids: ids and self.app.retry(ids),
         )
 
@@ -197,9 +197,9 @@ class MainScreen(Screen):
         if track and track.status == ERROR:
             self.app.retry([track.id])
         elif track:
-            self.app.say("Bu şarkıda tekrar denenecek bir hata yok.")
+            self.app.say("There is nothing to retry for this song.")
 
-    # --- çalma ---
+    # --- playback ---
 
     def action_toggle_pause(self) -> None:
         if self.app.playing_id is None:
@@ -226,7 +226,7 @@ class MainScreen(Screen):
     def action_repeat(self) -> None:
         self.app.queue.cycle_repeat()
 
-    # --- şarkı ve liste işlemleri ---
+    # --- track and playlist actions ---
 
     def action_add(self) -> None:
         self.app.push_screen(AddDialog(Target(self.playlist_id, self.app.music_dir)))
@@ -244,9 +244,9 @@ class MainScreen(Screen):
         def add(playlist_id: int) -> None:
             name = db.playlist(playlist_id).name
             if db.add_to_playlist(playlist_id, track.id):
-                self.app.say(f"“{track.title}” {name} listesine eklendi.")
+                self.app.say(f"Added “{track.title}” to {name}.")
             else:
-                self.app.say(f"“{track.title}” zaten {name} listesinde.")
+                self.app.say(f"“{track.title}” is already in {name}.")
             self.app.library_changed()
 
         def chosen(choice: int | str | None) -> None:
@@ -257,7 +257,7 @@ class MainScreen(Screen):
 
         choices = [(f"{p.name}  ✓" if p.id in inside else p.name, p.id) for p in db.playlists()]
         self.app.push_screen(
-            ChoiceDialog("Hangi listeye eklensin?", [*choices, ("+ yeni liste", Sidebar.NEW)], track.label), chosen
+            ChoiceDialog("Add to which playlist?", [*choices, ("+ new playlist", Sidebar.NEW)], track.label), chosen
         )
 
     def action_edit(self) -> None:
@@ -271,7 +271,7 @@ class MainScreen(Screen):
         def save(values: list[str]) -> bool:
             title, artist = values
             if not title:
-                raise ValueError("Başlık boş olamaz.")
+                raise ValueError("The title cannot be empty.")
             self.app.db.edit_track(track.id, title, artist)
             return True
 
@@ -279,14 +279,12 @@ class MainScreen(Screen):
             if not result:
                 return
             self.app.library_changed()
-            # pencere açıkken indirme bitmiş olabilir, güncel kaydı oku
+            # the download may have finished while the dialog was open, so read the record again
             current = self.app.db.track(track.id)
             if current and current.path and not write_tags(Path(current.path), current.title, current.artist):
-                self.app.say("Kaydedildi, ama dosyanın etiketi yazılamadı.", "warning")
+                self.app.say("Saved, but the file's tags could not be written.", "warning")
 
-        self.app.push_screen(
-            FormDialog("Şarkıyı düzenle", [("Başlık", track.title), ("Sanatçı", track.artist)], save), saved
-        )
+        self.app.push_screen(FormDialog("Edit song", [("Title", track.title), ("Artist", track.artist)], save), saved)
 
     def rename_playlist(self) -> None:
         if self.playlist_id is None:
@@ -297,7 +295,7 @@ class MainScreen(Screen):
             self.app.db.rename_playlist(playlist.id, values[0])
             return True
 
-        self.app.push_screen(FormDialog("Listeyi yeniden adlandır", [("Ad", playlist.name)], save), self._changed)
+        self.app.push_screen(FormDialog("Rename playlist", [("Name", playlist.name)], save), self._changed)
 
     def _changed(self, result: object) -> None:
         if result:
@@ -311,7 +309,7 @@ class MainScreen(Screen):
         if track is None:
             return
         if self.playlist_id is None:
-            self.app.say("Burası bütün kütüphane. Şarkıyı silmek için D (Shift+d) tuşunu kullan.")
+            self.app.say("This is the whole library. Press D (Shift+d) to delete a song.")
             return
         self.app.db.remove_from_playlist(self.playlist_id, track.id)
         self.app.library_changed()
@@ -328,9 +326,9 @@ class MainScreen(Screen):
 
         self.app.push_screen(
             ChoiceDialog(
-                f"“{playlist.name}” listesi silinsin mi?",
-                [("Vazgeç", False), ("Listeyi sil", True)],
-                "Şarkılar silinmez, “Tüm şarkılar” altında kalır.",
+                f"Delete the playlist “{playlist.name}”?",
+                [("Cancel", False), ("Delete playlist", True)],
+                "The songs are not deleted, they stay under “All songs”.",
             ),
             chosen,
         )
@@ -339,25 +337,25 @@ class MainScreen(Screen):
         track = self.current_track()
         if track is None or self.on_sidebar():
             return
-        choices = [("Vazgeç", None), ("Yalnızca kütüphaneden kaldır, dosya kalsın", "library")]
+        choices = [("Cancel", None), ("Remove from the library, keep the file", "library")]
         if track.path and Path(track.path).exists():
-            choices.append(("Dosyayı diskten kalıcı olarak sil", "file"))
+            choices.append(("Permanently delete the file from disk", "file"))
             message = f"{track.label}\n{display_path(track.path)}"
         else:
             queued = track.status == QUEUED
-            choices[1] = ("İndirmeyi iptal et ve kaldır" if queued else "Kütüphaneden kaldır", "library")
+            choices[1] = ("Cancel the download and remove" if queued else "Remove from the library", "library")
             message = track.label
 
         def chosen(choice: str | None) -> None:
             if choice:
                 self.app.delete(track.id, with_file=choice == "file")
 
-        self.app.push_screen(ChoiceDialog("Şarkı silinsin mi?", choices, message), chosen)
+        self.app.push_screen(ChoiceDialog("Delete this song?", choices, message), chosen)
 
     def action_sort(self) -> None:
         db = self.app.db
         choices = [(label, (key, False)) for label, key in SORTS]
-        choices += [(f"{label} (tersten)", (key, True)) for label, key in SORTS]
+        choices += [(f"{label} (reversed)", (key, True)) for label, key in SORTS]
 
         def chosen(choice: tuple[str, bool] | None) -> None:
             if choice is None:
@@ -368,13 +366,13 @@ class MainScreen(Screen):
                 db.sort_playlist(self.playlist_id, *choice)
             self.app.library_changed()
 
-        self.app.push_screen(ChoiceDialog("Neye göre sıralansın?", choices), chosen)
+        self.app.push_screen(ChoiceDialog("Sort by", choices), chosen)
 
     def action_move(self, delta: int) -> None:
         db = self.app.db
         if self.playlist_id is None:
             if not self.on_sidebar():
-                self.app.say("Elle sıralama listelerde yapılır. Burada o ile sıralama seçebilirsin.")
+                self.app.say("Songs can only be moved by hand in playlists. Press o to sort this list.")
             return
         if self.on_sidebar():
             moved = db.move_playlist(self.playlist_id, delta)
@@ -393,7 +391,7 @@ class MainScreen(Screen):
                 self.action_settings()
             elif choice == "folder":
                 self.app.push_screen(
-                    FormDialog("İndirme klasörü", [("Klasör", str(self.app.music_dir))], valid_folder), folder_chosen
+                    FormDialog("Download folder", [("Folder", str(self.app.music_dir))], valid_folder), folder_chosen
                 )
 
         def folder_chosen(folder: Path | None) -> None:
@@ -402,11 +400,11 @@ class MainScreen(Screen):
             self.action_settings(start=1)
 
         choices = [
-            (f"İndirme biçimi: {'MP3' if mp3 else 'özgün (yeniden kodlanmaz)'}", "format"),
-            (f"İndirme klasörü: {display_path(self.app.music_dir)}", "folder"),
+            (f"Download format: {'MP3' if mp3 else 'original (not re-encoded)'}", "format"),
+            (f"Download folder: {display_path(self.app.music_dir)}", "folder"),
         ]
-        message = "Değiştirmek için Enter. Yeni indirmelerde geçerli olur."
-        self.app.push_screen(ChoiceDialog("Ayarlar", choices, message, start), chosen)
+        message = "Press Enter to change. Applies to new downloads."
+        self.app.push_screen(ChoiceDialog("Settings", choices, message, start), chosen)
 
     def action_help(self) -> None:
         self.app.push_screen(HelpDialog())
@@ -424,7 +422,7 @@ class HumApp(App):
             self.error = error
 
     class TrackChanged(Message):
-        """İndirme bir şarkının kaydını değiştirdi."""
+        """A download changed a track's record."""
 
         def __init__(self, track_id: int) -> None:
             super().__init__()
@@ -439,7 +437,7 @@ class HumApp(App):
         super().__init__()
         self.db = db
         self.queue = PlayQueue()
-        self.queue_source: int | None = None  # çalınan liste; None: Tüm şarkılar
+        self.queue_source: int | None = None  # the playlist being played; None: All songs
         self.playing: Track | None = None
         self._failures = 0
         self.player = player_factory(
@@ -458,7 +456,7 @@ class HumApp(App):
         self.downloader.start()
 
     def close(self) -> None:
-        """Arayüz kapandıktan sonra çağrılır."""
+        """Called after the UI has closed."""
         self.downloader.stop()
         self.player.close()
         self.db.close()
@@ -467,9 +465,9 @@ class HumApp(App):
         self.notify(message, severity=severity, markup=False)
 
     def action_help_quit(self) -> None:  # Ctrl+C
-        self.say("Çıkmak için q tuşuna bas.")
+        self.say("Press q to quit.")
 
-    # --- çalma ---
+    # --- playback ---
 
     @property
     def playing_id(self) -> int | None:
@@ -479,7 +477,7 @@ class HumApp(App):
         return [track.id for track in self.db.tracks(playlist_id) if track.status == READY]
 
     def start(self, track_id: int, playlist_id: int | None) -> None:
-        """Kullanıcı bir şarkı seçti: listesini sıraya alıp çalmaya başlar."""
+        """The user picked a track: queue its playlist and start playing."""
         self._failures = 0
         if self._play(track_id):
             self.queue_source = playlist_id
@@ -490,9 +488,9 @@ class HumApp(App):
         if track is None or not track.path:
             return False
         if not Path(track.path).exists():
-            self.say(f"“{track.title}” diskte bulunamadı: {display_path(track.path)}", "error")
+            self.say(f"“{track.title}” was not found on disk: {display_path(track.path)}", "error")
             if track.youtube_id:
-                self.db.set_error(track.id, "Dosya diskte bulunamadı.")
+                self.db.set_error(track.id, "The file was not found on disk.")
             self.library_changed()
             return False
         self.playing = track
@@ -523,7 +521,7 @@ class HumApp(App):
 
     def on_hum_app_track_ended(self, event: TrackEnded) -> None:
         if event.entry != self.player.entry:
-            return  # bu arada başka şarkıya geçildi
+            return  # another track has started in the meantime
         if event.error is None:
             self._failures = 0
             self.play_next(finished=True)
@@ -535,28 +533,28 @@ class HumApp(App):
         else:
             self.play_next(finished=self.queue.repeat != "one")
 
-    # --- indirme ---
+    # --- downloads ---
 
     @property
     def music_dir(self) -> Path:
         return Path(self.db.get("music_dir", str(DEFAULT_MUSIC_DIR)))
 
     def progress(self) -> dict[int, str]:
-        """Tablonun "İndirme" sütunu."""
+        """The "Download" column of the table."""
 
         def text(fraction: float | None) -> str:
             if fraction is None:
-                return "sırada"
-            return "işleniyor" if fraction >= 1 else f"%{int(fraction * 100)}"
+                return "waiting"
+            return "converting" if fraction >= 1 else f"{int(fraction * 100)}%"
 
         return {track_id: text(fraction) for track_id, fraction in self.downloader.progress().items()}
 
     def download(self, videos: list[Video], target: Target) -> None:
         new, existing = self.downloader.add(videos, target.playlist_id, target.folder)
-        name = "Tüm şarkılar" if target.playlist_id is None else self.db.playlist(target.playlist_id).name
+        name = "All songs" if target.playlist_id is None else self.db.playlist(target.playlist_id).name
         parts = [
-            f"{new} şarkı iniyor → {name}" if new else "",
-            f"{existing} şarkı zaten kütüphanende" if existing else "",
+            f"Downloading {count(new, 'song')} → {name}" if new else "",
+            f"{count(existing, 'song')} already in your library" if existing else "",
         ]
         self.say(", ".join(part for part in parts if part) + ".")
         self.library_changed()
@@ -569,15 +567,15 @@ class HumApp(App):
     def on_hum_app_track_changed(self, event: TrackChanged) -> None:
         self.library_changed()
         track = self.db.track(event.track_id)
-        # bağlantı koparsa bütün kuyruk hata verir; her biri için ayrı bildirim çıkmasın
+        # if the connection drops the whole queue fails; do not show a notification for each
         if track and track.status == ERROR and monotonic() - self._last_error_shown > 5:
             self._last_error_shown = monotonic()
-            self.say(f"“{track.title}” indirilemedi: {track.error}\nTekrar denemek için şarkının üzerinde t.", "error")
+            self.say(f"“{track.title}” failed: {track.error}\nPress t on the song to try again.", "error")
 
-    # --- kütüphane ---
+    # --- library ---
 
     def library_changed(self) -> None:
-        """Şarkılar ya da listeler değişti: çalma sırasını ve ekranı günceller."""
+        """Tracks or playlists changed: update the play queue and the screen."""
         if self.playing:
             self.playing = self.db.track(self.playing.id) or self.playing
             if self.queue_source is None or self.db.playlist(self.queue_source):
@@ -589,12 +587,12 @@ class HumApp(App):
         if track is None:
             return
         if track_id == self.playing_id:
-            self.stop()  # Windows açık dosyayı sildirmez
+            self.stop()  # Windows does not allow deleting an open file
         if with_file and track.path:
             try:
                 Path(track.path).unlink(missing_ok=True)
             except OSError as error:
-                self.say(f"Dosya silinemedi: {error.strerror}", "error")
+                self.say(f"The file could not be deleted: {error.strerror}", "error")
                 return
         self.downloader.cancel(track_id)
         self.db.delete_track(track_id)

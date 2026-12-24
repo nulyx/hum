@@ -1,1 +1,1 @@
-"""hum: terminalde çalışan müzik çalar."""
+"""hum: a music player for the terminal."""

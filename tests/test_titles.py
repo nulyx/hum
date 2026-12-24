@@ -16,7 +16,7 @@ from hum.titles import clean_channel, clean_text, split_title
         ("Öyle Kolaysa (Resmi Video)", "Öyle Kolaysa"),
         ("Title (Lyric Video) ft. Other", "Title ft. Other"),
         ("Thunderstruck (Official 4K Video)", "Thunderstruck"),
-        # yarısı ek olan parantezde yalnızca ek silinir
+        # only the noise is removed from a bracket that is partly noise
         ("Yellow (Official Live Video)", "Yellow (Live)"),
         ("Take On Me [Remastered in 4K]", "Take On Me [Remastered]"),
     ],
@@ -37,7 +37,7 @@ def test_noise_is_removed(raw, expected):
         "Blue (Da Ba Dee)",
         "One More Time (Remix)",
         "Music",
-        "Official Video",  # başka bir şey kalmıyorsa olduğu gibi dursun
+        "Official Video",  # kept as is when nothing else would be left
         "(I Can't Get No) Satisfaction",
     ],
 )
@@ -77,8 +77,8 @@ def test_channel_names(channel, expected):
         ("Kevin MacLeod: Sneaky", "Kevin MacLeod Archive", ("Kevin MacLeod", "Sneaky")),
         ("M83 'Midnight City' Official video", "M83", ("M83", "Midnight City")),
         ("Harder - Better", "Daft Punk - Topic", ("Daft Punk", "Harder - Better")),
-        ("Bölüm 2: Dönüş", "Bir Kanal", ("Bir Kanal", "Bölüm 2: Dönüş")),
-        ("Başlık", "", ("", "Başlık")),
+        ("Part 2: The Return", "Some Channel", ("Some Channel", "Part 2: The Return")),
+        ("Title", "", ("", "Title")),
     ],
 )
 def test_split(raw, channel, expected):

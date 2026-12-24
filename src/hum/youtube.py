@@ -1,7 +1,7 @@
-"""yt-dlp sarmalayıcısı: arama, oynatma listesi okuma ve tek video indirme.
+"""yt-dlp wrapper: searching, reading playlists and downloading a single video.
 
-yt-dlp yavaş yüklendiği için ilk kullanımda, yani arka plan iş parçacığında
-içe aktarılır. Buradaki işlevler ağ beklediğinden arayüz iş parçacığında çağrılmaz.
+yt-dlp is slow to load, so it is imported on first use, on a background thread.
+These functions wait for the network and must not be called on the UI thread.
 """
 
 from __future__ import annotations
@@ -23,22 +23,22 @@ _UNAVAILABLE = {"[Private video]", "[Deleted video]"}
 @dataclass(frozen=True, slots=True)
 class Video:
     id: str
-    title: str = ""  # boşsa henüz bilinmiyor (link yapıştırıldı)
+    title: str = ""  # empty if not known yet (a link was pasted)
     channel: str = ""
     duration: float | None = None
     live: bool = False
 
 
 class Cancelled(Exception):
-    """İndirme kullanıcı tarafından ya da çıkışta durduruldu."""
+    """The download was stopped by the user or because the app is closing."""
 
 
 class DownloadFailed(Exception):
-    """Mesajı doğrudan kullanıcıya gösterilir."""
+    """Its message is shown to the user as is."""
 
 
 class _Quiet:
-    """yt-dlp'nin ekrana yazıp arayüzü bozmasını önler."""
+    """Keeps yt-dlp from printing over the UI."""
 
     def debug(self, message: str) -> None: ...
     def info(self, message: str) -> None: ...
@@ -80,7 +80,7 @@ def search(text: str, limit: int = 10) -> list[Video]:
 
 
 def fetch_playlist(playlist_id: str) -> tuple[str, list[Video]]:
-    """(liste adı, videolar). Gizli ve silinmiş videolar ile yinelenenler atlanır."""
+    """(playlist title, videos). Private, deleted and repeated videos are skipped."""
     with _client(extract_flat=True) as client:
         result = client.extract_info(f"https://www.youtube.com/playlist?list={playlist_id}", download=False)
     videos = {
@@ -88,7 +88,7 @@ def fetch_playlist(playlist_id: str) -> tuple[str, list[Video]]:
         for entry in result.get("entries") or []
         if entry and entry.get("title") not in _UNAVAILABLE
     }
-    return result.get("title") or "Oynatma listesi", list(videos.values())
+    return result.get("title") or "Playlist", list(videos.values())
 
 
 def download(
@@ -99,9 +99,9 @@ def download(
     on_progress: Callable[[float], None],
     cancelled: Callable[[], bool],
 ) -> Path:
-    """Sesi folder içine indirir ve dosyanın yolunu döndürür.
+    """Download the audio into folder and return the path of the file.
 
-    on_progress 0-1 arası değer alır; 1, indirmenin bitip dönüştürmenin başladığını gösterir.
+    on_progress receives values from 0 to 1; 1 means the download is done and conversion has started.
     """
 
     def check(info: dict, *, incomplete: bool) -> None:
@@ -111,7 +111,7 @@ def download(
             return
         video = _video(info)
         if video.live:
-            raise DownloadFailed("Canlı yayın indirilemez.")
+            raise DownloadFailed("Live streams cannot be downloaded.")
         on_info(video)
 
     def progress(status: dict) -> None:
@@ -130,7 +130,7 @@ def download(
         "noplaylist": True,
         "match_filter": check,
         "progress_hooks": [progress],
-        # "best" sesi yeniden kodlamadan kendi biçiminde (opus, m4a) dosyaya alır
+        # "best" extracts the audio in its own format (opus, m4a) without re-encoding
         "postprocessors": [
             {
                 "key": "FFmpegExtractAudio",
@@ -146,48 +146,51 @@ def download(
     return Path(info["requested_downloads"][0]["filepath"])
 
 
-_UPDATE_HINT = "YouTube değişmiş olabilir; hum'u güncellemeyi dene (README, “Sorun giderme”)."
+_UPDATE_HINT = "YouTube may have changed; try updating (see “Troubleshooting” in the README)."
 _MESSAGES = [
-    (r"private video|video is private", "Video gizli."),
+    (r"private video|video is private", "The video is private."),
     (
         r"confirm your age|age.restricted|inappropriate for some users",
-        "Video yaş sınırlı, giriş yapmadan indirilemiyor.",
+        "The video is age-restricted and cannot be downloaded without signing in.",
     ),
-    (r"not a bot", "YouTube bu ağdan gelen istekleri geçici olarak engelledi. Bir süre sonra tekrar dene."),
-    (r"members.only|join this channel", "Video yalnızca kanal üyelerine açık."),
-    (r"in your country|geo.?restrict", "Video bulunduğun ülkede açık değil."),
-    (r"copyright", "Video telif hakkı nedeniyle kaldırılmış."),
-    (r"premieres in|live event will begin", "Video henüz yayınlanmadı."),
-    (r"playlist does not exist|unviewable", "Oynatma listesi bulunamadı ya da gizli."),
+    (r"not a bot", "YouTube is temporarily blocking requests from this network. Try again later."),
+    (r"members.only|join this channel", "The video is for channel members only."),
+    (r"in your country|geo.?restrict", "The video is not available in your country."),
+    (r"copyright", "The video was removed for copyright reasons."),
+    (r"premieres in|live event will begin", "The video has not been released yet."),
+    (r"playlist does not exist|unviewable", "The playlist does not exist or is private."),
     (
         r"video unavailable|is unavailable|not available|has been removed|removed by|account.*terminated",
-        "Video kaldırılmış ya da kullanılamıyor.",
+        "The video was removed or is unavailable.",
     ),
-    (r"http error 429|too many requests", "YouTube çok fazla istek aldı. Bir süre sonra tekrar dene."),
+    (r"http error 429|too many requests", "Too many requests to YouTube. Try again later."),
     (
         r"getaddrinfo|name resolution|name or service|nodename|network is unreachable|failed to resolve"
         r"|connection (?:refused|reset|aborted)|no route to host|unable to connect",
-        "İnternet bağlantısı kurulamadı.",
+        "No internet connection.",
     ),
-    (r"timed? ?out", "Bağlantı zaman aşımına uğradı."),
-    (r"no space left", "Diskte yer kalmadı."),
-    (r"ffmpeg|ffprobe|postprocessing|audio conversion", "Ses dönüştürülemedi (ffmpeg hatası)."),
-    (r"http error 403|forbidden", f"YouTube indirmeyi reddetti. {_UPDATE_HINT}"),
-    (r"requested format|unable to extract|failed to extract|nsig|signature", f"Ses akışı bulunamadı. {_UPDATE_HINT}"),
+    (r"timed? ?out", "The connection timed out."),
+    (r"no space left", "The disk is full."),
+    (r"ffmpeg|ffprobe|postprocessing|audio conversion", "The audio could not be converted (ffmpeg error)."),
+    (r"http error 403|forbidden", f"YouTube refused the download. {_UPDATE_HINT}"),
+    (
+        r"requested format|unable to extract|failed to extract|nsig|signature",
+        f"No audio stream was found. {_UPDATE_HINT}",
+    ),
 ]
 
 
 def explain(error: BaseException) -> str:
-    """Hatayı kullanıcının anlayacağı bir cümleye çevirir."""
+    """Turn an error into a sentence the user can understand."""
     if isinstance(error, DownloadFailed):
         return str(error)
     if isinstance(error, OSError) and error.errno in (errno.ENOSPC, errno.EACCES, errno.EPERM, errno.EROFS):
         if error.errno == errno.ENOSPC:
-            return "Diskte yer kalmadı."
-        return f"Klasöre yazılamıyor: {error.filename or 'izin yok'}"
+            return "The disk is full."
+        return f"Cannot write to the folder: {error.filename or 'no permission'}"
     text = str(error)
     for pattern, message in _MESSAGES:
         if re.search(pattern, text, re.IGNORECASE):
             return message
     text = re.sub(r"^ERROR:\s*|\[[\w:]+\]\s*(?:[\w-]{11}:\s*)?", "", text).split("; please report")[0]
-    return f"Beklenmeyen hata: {text.strip().splitlines()[0][:200] if text.strip() else type(error).__name__}"
+    return f"Unexpected error: {text.strip().splitlines()[0][:200] if text.strip() else type(error).__name__}"

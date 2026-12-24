@@ -1,4 +1,4 @@
-"""Çalma sırası: sonraki/önceki, karıştırma ve tekrar mantığı."""
+"""Play queue: next/previous, shuffle and repeat logic."""
 
 from __future__ import annotations
 
@@ -9,10 +9,10 @@ REPEAT_MODES = ("off", "all", "one")
 
 
 class PlayQueue:
-    """Şarkı kimliklerinden oluşan sıra.
+    """A queue of track ids.
 
-    Çalınan şarkı listeden çıkarılsa bile yeri hatırlanır, böylece "sonraki"
-    kaldığı yerden devam eder.
+    The position of the current track is remembered even if it is removed from
+    the playlist, so "next" continues from the same place.
     """
 
     def __init__(self) -> None:
@@ -21,7 +21,7 @@ class PlayQueue:
         self.repeat = "off"
         self._source: list[int] = []
         self._order: list[int] = []
-        self._next = 0  # current'tan sonra çalınacak öğenin _order içindeki yeri
+        self._next = 0  # index in _order of the item to play after current
 
     def __len__(self) -> int:
         return len(self._order)
@@ -45,7 +45,7 @@ class PlayQueue:
             self._next = self._order.index(self.current) + 1
 
     def sync(self, items: Iterable[int]) -> None:
-        """Çalınan liste değişince (ekleme, çıkarma, sıralama) sırayı günceller."""
+        """Update the queue after its playlist changed (tracks added, removed or sorted)."""
         items = list(items)
         if items == self._source:
             return
@@ -72,7 +72,7 @@ class PlayQueue:
         return self.repeat
 
     def next(self, finished: bool = False) -> int | None:
-        """Sonraki şarkı; sıra bittiyse None. finished: şarkı kendiliğinden bitti."""
+        """The next track, or None at the end. finished: the track ended by itself."""
         if finished and self.repeat == "one" and self.current in self._order:
             return self.current
         if self._next >= len(self._order):
@@ -80,7 +80,7 @@ class PlayQueue:
                 return None
             if self.shuffle:
                 random.shuffle(self._order)
-                # yeni tur az önce çalan şarkıyla başlamasın
+                # do not start the new round with the track that just played
                 if len(self._order) > 1 and self._order[0] == self.current:
                     self._order.append(self._order.pop(0))
             self._next = 0
@@ -89,7 +89,7 @@ class PlayQueue:
         return self.current
 
     def previous(self) -> int | None:
-        """Önceki şarkı; baştaysa (ve tekrar kapalıysa) None."""
+        """The previous track, or None at the start (unless repeating)."""
         position = self._next - 1 if self.current in self._order else self._next
         if position <= 0:
             if self.repeat == "off" or not self._order:
