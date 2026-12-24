@@ -10,6 +10,7 @@ from pathlib import Path
 from .paths import DATA_DIR
 
 _AO_INIT_FAILED = -14  # MPV_ERROR_AO_INIT_FAILED
+AUDIO_DEVICE_ERROR = "Ses aygıtı açılamadı."
 
 
 def load_mpv():
@@ -56,7 +57,7 @@ class Player:
                 self._on_end(data.playlist_entry_id, None)
             elif data.reason == end_file.ERROR:
                 if data.error == _AO_INIT_FAILED:
-                    message = "Ses aygıtı açılamadı."
+                    message = AUDIO_DEVICE_ERROR
                 else:
                     message = "Dosya çalınamadı (bozuk ya da desteklenmeyen biçim)."
                 self._on_end(data.playlist_entry_id, message)
@@ -71,7 +72,7 @@ class Player:
         self.position = 0.0
         self.duration = None
         self.resume()
-        result = self._mpv.command("loadfile", os.fsencode(path) if os.name != "nt" else str(path), "replace")
+        result = self._mpv.command("loadfile", str(path) if os.name == "nt" else os.fsencode(path), "replace")
         self.entry = result["playlist_entry_id"]
         return self.entry
 

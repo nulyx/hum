@@ -2,6 +2,12 @@
 
 Eklenen özellikler, en yenisi üstte.
 
+## 2026-12-25
+
+- Arayüz: solda listeler, sağda şarkılar, altta çalan şarkı ve kısayollar.
+- Listeler: oluşturma, yeniden adlandırma, silme, sıralama, elle taşıma. Şarkıyı listeden çıkarmak dosyaya dokunmaz; silme ayrı ve onaylı.
+- Ses düzeyi ve son açık liste hatırlanır.
+
 ## 2026-12-24
 
 - Veritabanı: şarkılar, listeler ve ayarlar SQLite'ta. Bir şarkı birden çok listede olabilir, tek kaydı durur.

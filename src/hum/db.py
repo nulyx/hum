@@ -22,9 +22,11 @@ ERROR = "error"
 
 SORT_KEYS = ("title", "artist", "duration", "added")
 
+# AUTOINCREMENT: silinen bir kimlik yeniden kullanılmasın; süren bir indirme başka
+# bir şarkıyı kendisi sanmasın
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS tracks (
-    id         INTEGER PRIMARY KEY,
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
     title      TEXT NOT NULL,
     artist     TEXT NOT NULL DEFAULT '',
     duration   REAL,
@@ -36,7 +38,7 @@ CREATE TABLE IF NOT EXISTS tracks (
     edited     INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS playlists (
-    id       INTEGER PRIMARY KEY,
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
     name     TEXT NOT NULL,
     position INTEGER NOT NULL
 );

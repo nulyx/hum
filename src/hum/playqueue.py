@@ -23,6 +23,9 @@ class PlayQueue:
         self._order: list[int] = []
         self._next = 0  # current'tan sonra çalınacak öğenin _order içindeki yeri
 
+    def __len__(self) -> int:
+        return len(self._order)
+
     def start(self, items: Iterable[int], current: int) -> None:
         self._source = list(items)
         self.current = current
