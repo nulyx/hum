@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
+from itertools import islice
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -158,6 +159,8 @@ class Target:
 
 
 class ResultList(SelectionList[Video]):
+    NEAR = 6  # rows before the end at which more results are needed
+
     BINDINGS = [
         Binding("enter", "submit"),
         Binding("slash", "new_search"),
@@ -171,10 +174,29 @@ class ResultList(SelectionList[Video]):
             super().__init__()
             self.videos = videos
 
+    class NearEnd(Message):
+        """The last results are coming into view."""
+
     class Listen(Message):
         def __init__(self, video: Video) -> None:
             super().__init__()
             self.video = video
+
+    def watch_scroll_y(self, old_value: float, new_value: float) -> None:
+        super().watch_scroll_y(old_value, new_value)
+        if new_value > old_value and new_value >= self.max_scroll_y - self.NEAR:
+            self.post_message(self.NearEnd())
+
+    def watch_highlighted(self, highlighted: int | None) -> None:
+        super().watch_highlighted(highlighted)
+        if highlighted is not None and highlighted >= self.option_count - self.NEAR:
+            self.post_message(self.NearEnd())
+
+    def action_cursor_down(self) -> None:
+        # stay on the last result instead of jumping back to the first while more are loading
+        rest = self.options[(self.highlighted or 0) + 1 :]
+        if self.highlighted is None or any(not option.disabled for option in rest):
+            super().action_cursor_down()
 
     def current(self) -> Video | None:
         if self.highlighted is None:
@@ -201,6 +223,7 @@ class AddDialog(Dialog):
 
     BINDINGS = [Binding("ctrl+t", "change_target", priority=True)]
     RESULT_HINT = "p listen · Enter download · / search · Esc close"
+    PAGE = 20  # results loaded at a time
     INPUT_HINT = "Enter search or add · Ctrl+T target · Esc close"
 
     app: HumApp
@@ -209,6 +232,8 @@ class AddDialog(Dialog):
         super().__init__()
         self.target = target
         self._job = 0
+        self._results: Iterator[Video] | None = None  # where more results come from; None: there are no more
+        self._loading_more = False
         self._listener: Player | None = None  # separate from the main player, which only pauses
         self._listening: Video | None = None
         self._interrupted = False  # the main player was playing and has to go on afterwards
@@ -319,7 +344,7 @@ class AddDialog(Dialog):
         elif query.kind is Kind.PATH:
             self._add_path(Path(query.value).expanduser())
         elif query.kind is Kind.SEARCH:
-            self._background("Searching…", lambda: youtube.search(query.value), self._show_results)
+            self._background("Searching…", lambda: self._search(query.value), self._show_results)
         elif query.kind is Kind.UNSUPPORTED:
             self._say(query.value, error=True)
 
@@ -354,16 +379,56 @@ class AddDialog(Dialog):
 
     # --- search results ---
 
+    def _search(self, text: str) -> tuple[Iterator[Video], list[Video]]:
+        results = iter(youtube.search(text))
+        return results, list(islice(results, self.PAGE))
+
     def _hide_results(self) -> None:
+        self._results = None
+        self._loading_more = False
         self.query_one(ResultList).display = False
         self.query_one("#hint", Label).update(self.INPUT_HINT)
 
-    def _show_results(self, videos: list[Video]) -> None:
+    def _show_results(self, found: tuple[Iterator[Video], list[Video]]) -> None:
+        more, videos = found
         if not videos:
             self._say("No results.")
             return
         results = self.query_one(ResultList)
         results.clear_options()
+        if self._add_results(videos):
+            self._say("✓ already in your library")
+        self._results = more if len(videos) == self.PAGE else None
+        results.display = True
+        results.highlighted = 0
+        results.focus()
+        self._show_result_hint(0)
+
+    def on_result_list_near_end(self) -> None:
+        results = self._results
+        if results is None or self._loading_more:
+            return
+        self._loading_more = True
+        if not self._listening:
+            self._say("Loading more results…")
+
+        def done(videos: list[Video] | None, error: Exception | None) -> None:
+            if self._results is not results or self not in self.app.screen_stack:
+                return  # another search has started or the dialog is closed
+            self._loading_more = False
+            if not self._listening:
+                self._say(youtube.explain(error) if error else "", error=error is not None)
+            if videos:
+                self._add_results(videos)
+            if not videos or len(videos) < self.PAGE:
+                self._results = None
+
+        # not with _background: listening to a result meanwhile must not cancel this
+        run_in_background(self.app, lambda: list(islice(results, self.PAGE)), done)
+
+    def _add_results(self, videos: list[Video]) -> bool:
+        """Append to the list. Returns whether any of them is in the library."""
+        rows = []
         known = self.app.db.known_youtube_ids(video.id for video in videos)
         # minus the dialog's edges, the check box and the gaps between columns
         width = self.query_one(".dialog").content_size.width - 6 - 2 - 2 - 8 - 2
@@ -377,13 +442,9 @@ class AddDialog(Dialog):
                 f"  {length:>8}",
                 " ✓" if video.id in known else "  ",
             )
-            results.add_option(Selection(row, video, disabled=video.live))
-        results.display = True
-        results.highlighted = 0
-        results.focus()
-        if known:
-            self._say("✓ already in your library")
-        self._show_result_hint(0)
+            rows.append(Selection(row, video, disabled=video.live))
+        self.query_one(ResultList).add_options(rows)
+        return bool(known)
 
     def on_selection_list_selected_changed(self, event: SelectionList.SelectedChanged) -> None:
         self._show_result_hint(len(event.selection_list.selected))

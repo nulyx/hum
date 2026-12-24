@@ -69,7 +69,7 @@ The `/` key opens a single box. What happens depends on what you type:
 | --- | --- |
 | Link to a YouTube video | The download starts right away |
 | Link to a YouTube playlist | Shows how many songs will be downloaded and asks first. Can also follow the playlist, see below |
-| Plain text | Searches YouTube and shows the first 10 results. Listen with `p`, select with Space, download with Enter |
+| Plain text | Searches YouTube. More results load as you scroll down. Listen with `p`, select with Space, download with Enter |
 | Path of a file or folder | Adds the audio files on your computer. You can drag a file onto the terminal |
 
 Songs are added to the open playlist. To choose another playlist or folder, press `Ctrl+T` while the dialog is open.

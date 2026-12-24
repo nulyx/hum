@@ -339,3 +339,63 @@ async def test_failed_preview_lets_the_music_go_on(app, db, tmp_path, monkeypatc
         await pilot.press("p")
         await settle(pilot, lambda: app.screen.query_one("#status").has_class("problem"))
         assert not app.player.paused
+
+
+def many(count):
+    return [Video(f"video{number:06}", f"Song {number}", "Channel", 60) for number in range(count)]
+
+
+async def test_more_results_load_at_the_end(app, monkeypatch):
+    taken = []
+
+    def search(text):
+        for video in many(50):
+            taken.append(video)
+            yield video
+
+    monkeypatch.setattr(youtube, "search", search)
+    monkeypatch.setattr(youtube, "stream", lambda video_id: ("https://stream", {}))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await type_and_enter(pilot, "some song")
+        results = app.screen.query_one(ResultList)
+        await settle(pilot, lambda: results.display)
+        await pilot.press("space", "down", "down")
+        assert results.option_count == len(taken) == 20  # nothing is loaded before it is needed
+        await pilot.press("end", "p")  # listening does not get in the way
+        await settle(pilot, lambda: results.option_count == 40)
+        assert results.highlighted == 19 and results.selected == many(1)
+        await pilot.press("end")
+        await settle(pilot, lambda: results.option_count == 50)
+        await pilot.press("end", "down")
+        assert results.highlighted == 49
+        assert [option.value for option in results.options] == many(50)
+
+
+async def test_more_results_load_with_the_mouse_wheel(app, monkeypatch):
+    monkeypatch.setattr(youtube, "search", lambda text: many(30))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await type_and_enter(pilot, "some song")
+        results = app.screen.query_one(ResultList)
+        await settle(pilot, lambda: results.display)
+        await pilot.pause()
+        results.scroll_end(animate=False)
+        await settle(pilot, lambda: results.option_count == 30)
+        assert results.highlighted == 0
+
+
+async def test_error_while_loading_more_keeps_the_results(app, monkeypatch):
+    def search(text):
+        yield from many(20)
+        raise OSError("Temporary failure in name resolution")
+
+    monkeypatch.setattr(youtube, "search", search)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await type_and_enter(pilot, "some song")
+        results = app.screen.query_one(ResultList)
+        await settle(pilot, lambda: results.display)
+        await pilot.press("end")
+        await settle(pilot, lambda: "No internet" in str(app.screen.query_one("#status").render()))
+        assert results.option_count == 20

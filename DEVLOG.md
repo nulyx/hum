@@ -4,6 +4,10 @@ Added features, newest first.
 
 ## 2026-12-25
 
+### 0.4.0
+
+- A search is no longer limited to 10 results: it starts with 20 and more load while scrolling down.
+
 ### 0.3.0
 
 - Find (`f`): narrows the open list by title or artist while typing.

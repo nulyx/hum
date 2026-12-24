@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import errno
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -73,10 +73,15 @@ def _video(entry: dict) -> Video:
     )
 
 
-def search(text: str, limit: int = 10) -> list[Video]:
+def search(text: str) -> Iterator[Video]:
+    """All results of a search; YouTube is asked for the next page only when they are needed."""
+    seen = set()
     with _client(extract_flat=True) as client:
-        result = client.extract_info(f"ytsearch{limit}:{text}", download=False)
-    return [_video(entry) for entry in result.get("entries") or [] if entry]
+        result = client.extract_info(f"ytsearchall:{text}", download=False, process=False)
+        for entry in result.get("entries") or []:
+            if entry and entry["id"] not in seen:
+                seen.add(entry["id"])
+                yield _video(entry)
 
 
 def fetch_playlist(playlist_id: str) -> tuple[str, list[Video]]:
