@@ -8,6 +8,7 @@ import re
 _PHRASES = [
     r"(?:the\s+)?official\s+(?:music\s+|lyrics?\s+|audio\s+|hd\s+|4k\s+)*(?:video(?:\s*clip)?|audio|clip|visuali[sz]er|lyrics?|mv|m/v)",
     r"(?:resmi|orijinal|original)\s+(?:müzik\s+|music\s+)?(?:video(?:su)?|klip|klibi|video\s*klip|ses|audio)",
+    r"(?:video(?:clip)?|audio)\s+oficial",
     r"(?:music|lyrics?)\s+video(?:\s*clip)?",
     r"video\s*(?:clip|klip|klibi)",
     r"(?:with\s+|on[\s-]screen\s+)?lyrics?",
@@ -90,11 +91,12 @@ def clean_channel(channel: str) -> str:
     return _CHANNEL_SUFFIX.sub("", name).strip() or channel.strip()
 
 
-def _same(a: str, b: str) -> bool:
-    def simple(text: str) -> str:
-        return re.sub(r"[\W_]+", "", text).casefold()
+def _simple(text: str) -> str:
+    return re.sub(r"[\W_]+", "", text).casefold()
 
-    return bool(simple(a)) and simple(a) == simple(b)
+
+def _same(a: str, b: str) -> bool:
+    return bool(_simple(a)) and _simple(a) == _simple(b)
 
 
 def split_title(raw: str, channel: str = "") -> tuple[str, str]:
@@ -107,10 +109,13 @@ def split_title(raw: str, channel: str = "") -> tuple[str, str]:
     if len(parts) == 2:
         left, right = _tidy(parts[0]), _tidy(parts[1])
         if left and right:
-            # "Şarkı - Sanatçı" biçimi: kanal adı sağdakiyle aynıysa yer değiştir
-            return (right, left) if _same(right, artist) else (left, right)
+            # "Şarkı - Sanatçı, Konuk" biçimi: kanal adı sağdakiyle aynıysa yer değiştir
+            first = re.split(r"\s*[,&]\s*", right)[0]
+            swapped = _same(right, artist) or _same(first, artist)
+            return (right, left) if swapped else (left, right)
     left, colon, right = text.partition(": ")
-    if colon and right.strip() and _same(left, artist):
+    # "Kevin MacLeod: Sneaky" ve kanal "Kevin MacLeod Archive"
+    if colon and right.strip() and len(_simple(left)) > 2 and _simple(artist).startswith(_simple(left)):
         return left.strip(), _tidy(right)
     quoted = _QUOTED.match(text)  # M83 'Midnight City'
     if quoted and _same(quoted[1], artist):

@@ -1,0 +1,203 @@
+import threading
+import time
+
+import pytest
+
+from hum.db import ERROR, QUEUED, READY
+from hum.downloader import WORKERS, Downloader
+from hum.youtube import Cancelled, Video, explain
+
+ONE = Video("aaaaaaaaaaa", "Tarkan - Kuzu Kuzu (Official Video)", "netd müzik", 234)
+
+
+def wait_until(condition, timeout=5):
+    end = time.monotonic() + timeout
+    while not condition():
+        assert time.monotonic() < end, "zaman aşımı"
+        time.sleep(0.005)
+
+
+def fake_fetch(video_id, folder, audio_format, on_info, on_progress, cancelled):
+    on_info(Video(video_id, f"Sanatçı - Şarkı {video_id[0]} [4K]", "Kanal", 100))
+    on_progress(0.5)
+    path = folder / f"{video_id}.{'mp3' if audio_format == 'mp3' else 'opus'}"
+    path.write_bytes(b"ses")
+    return path
+
+
+@pytest.fixture
+def make(db, tmp_path):
+    created = []
+
+    def factory(fetch=fake_fetch, start=True):
+        downloader = Downloader(db, tmp_path / "work", lambda track_id: None, fetch)
+        created.append(downloader)
+        if start:
+            downloader.start()
+        return downloader
+
+    yield factory
+    for downloader in created:
+        downloader.stop()
+
+
+def test_download_ends_in_target_folder(db, make, tmp_path):
+    mix = db.create_playlist("Mix")
+    downloader = make()
+    assert downloader.add([ONE], mix, tmp_path / "müzik") == (1, 0)
+    wait_until(lambda: not downloader.progress())
+    (track,) = db.tracks(mix)
+    assert track.status == READY
+    assert track.path == str(tmp_path / "müzik" / "Sanatçı - Şarkı a.opus")
+    assert (tmp_path / "müzik" / "Sanatçı - Şarkı a.opus").read_bytes() == b"ses"
+    assert list((tmp_path / "work").iterdir()) == []
+
+
+def test_title_is_clean_before_download_starts(db, make, tmp_path):
+    make(start=False).add([ONE, Video("bbbbbbbbbbb")], None, tmp_path)
+    assert [(t.title, t.artist) for t in db.tracks()] == [("Kuzu Kuzu", "Tarkan"), ("youtu.be/bbbbbbbbbbb", "")]
+
+
+def test_same_video_is_not_downloaded_twice(db, make, tmp_path):
+    rock, pop = db.create_playlist("Rock"), db.create_playlist("Pop")
+    downloader = make()
+    downloader.add([ONE], rock, tmp_path)
+    assert downloader.add([ONE], pop, tmp_path) == (0, 1)
+    wait_until(lambda: not downloader.progress())
+    assert downloader.add([ONE], pop, tmp_path) == (0, 1)
+    assert len(db.tracks()) == len(db.tracks(rock)) == len(db.tracks(pop)) == 1
+
+
+def test_missing_file_is_downloaded_again(db, make, tmp_path):
+    downloader = make()
+    downloader.add([ONE], None, tmp_path)
+    wait_until(lambda: not downloader.progress())
+    (tmp_path / "Sanatçı - Şarkı a.opus").unlink()
+    assert downloader.add([ONE], None, tmp_path) == (1, 0)
+    wait_until(lambda: not downloader.progress())
+    assert (tmp_path / "Sanatçı - Şarkı a.opus").exists()
+
+
+def test_at_most_three_at_once(make, tmp_path):
+    running, most = 0, 0
+    lock, gate = threading.Lock(), threading.Event()
+
+    def fetch(video_id, folder, *rest):
+        nonlocal running, most
+        with lock:
+            running += 1
+            most = max(most, running)
+        gate.wait(5)
+        with lock:
+            running -= 1
+        return fake_fetch(video_id, folder, *rest)
+
+    downloader = make(fetch)
+    downloader.add([Video(letter * 11, letter) for letter in "abcdefg"], None, tmp_path)
+    wait_until(lambda: running == WORKERS)
+    time.sleep(0.05)
+    assert most == WORKERS == 3
+    assert sum(value is None for value in downloader.progress().values()) == 4  # sırada
+    gate.set()
+    wait_until(lambda: not downloader.progress())
+    assert len(list(tmp_path.glob("*.opus"))) == 7
+
+
+def test_error_and_retry(db, make, tmp_path):
+    fail = True
+
+    def fetch(*args):
+        if fail:
+            raise RuntimeError("ERROR: [youtube] aaaaaaaaaaa: Private video. Sign in if you've been granted access")
+        return fake_fetch(*args)
+
+    downloader = make(fetch)
+    downloader.add([ONE], None, tmp_path)
+    wait_until(lambda: not downloader.progress())
+    (track,) = db.tracks()
+    assert (track.status, track.error) == (ERROR, "Video gizli.")
+    fail = False
+    downloader.retry(track.id)
+    wait_until(lambda: not downloader.progress())
+    assert db.track(track.id).status == READY
+
+
+def test_cancelled_download_leaves_nothing(db, make, tmp_path):
+    started = threading.Event()
+
+    def fetch(video_id, folder, audio_format, on_info, on_progress, cancelled):
+        (folder / "yarım.part").write_bytes(b"x")
+        started.set()
+        wait_until(cancelled)
+        raise Cancelled
+
+    downloader = make(fetch)
+    downloader.add([ONE], None, tmp_path / "müzik")
+    started.wait(5)
+    track_id = db.tracks()[0].id
+    downloader.cancel(track_id)
+    db.delete_track(track_id)
+    wait_until(lambda: list((tmp_path / "work").iterdir()) == [])
+    assert not (tmp_path / "müzik").exists()
+
+
+def test_unfinished_downloads_resume_on_next_start(db, make, tmp_path):
+    started = threading.Event()
+
+    def stuck(video_id, folder, audio_format, on_info, on_progress, cancelled):
+        started.set()
+        wait_until(cancelled)
+        raise Cancelled
+
+    first = make(stuck)
+    first.add([ONE], None, tmp_path)
+    started.wait(5)
+    first.stop()
+    assert db.tracks()[0].status == QUEUED
+
+    second = make()
+    wait_until(lambda: not second.progress())
+    assert db.tracks()[0].status == READY
+
+
+def test_same_name_gets_a_number(db, make, tmp_path):
+    def fetch(video_id, folder, audio_format, on_info, on_progress, cancelled):
+        on_info(Video(video_id, "Aynı Ad", "Kanal"))
+        path = folder / "x.m4a"
+        path.write_bytes(b"x")
+        return path
+
+    downloader = make(fetch)
+    downloader.add([Video(letter * 11, letter) for letter in "abc"], None, tmp_path)
+    wait_until(lambda: not downloader.progress())
+    assert sorted(p.name for p in tmp_path.glob("*.m4a")) == [
+        "Kanal - Aynı Ad (2).m4a", "Kanal - Aynı Ad (3).m4a", "Kanal - Aynı Ad.m4a",
+    ]  # fmt: skip
+
+
+def test_mp3_setting(db, make, tmp_path):
+    db.set("audio_format", "mp3")
+    downloader = make()
+    downloader.add([ONE], None, tmp_path)
+    wait_until(lambda: not downloader.progress())
+    assert db.tracks()[0].path.endswith(".mp3")
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("ERROR: [youtube] x: Video unavailable. This video has been removed by the uploader", "kaldırılmış"),
+        ("ERROR: [youtube] x: Sign in to confirm your age. This video may be inappropriate for some users.", "yaş sınırlı"),
+        ("ERROR: [youtube] x: Sign in to confirm you’re not a bot.", "geçici olarak engelledi"),
+        ("<urlopen error [Errno -3] Temporary failure in name resolution>", "İnternet bağlantısı"),
+        ("ERROR: unable to download video data: HTTP Error 403: Forbidden", "güncellemeyi dene"),
+        ("The read operation timed out", "zaman aşımı"),
+        ("ERROR: [youtube] aaaaaaaaaaa: Something odd; please report this issue", "Beklenmeyen hata: Something odd"),
+    ],
+)
+def test_errors_are_explained(raw, expected):
+    assert expected in explain(RuntimeError(raw))
+
+
+def test_unwritable_folder_is_explained():
+    assert explain(PermissionError(13, "Permission denied", "/kök")) == "Klasöre yazılamıyor: /kök"

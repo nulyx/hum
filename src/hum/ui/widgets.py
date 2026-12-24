@@ -84,14 +84,15 @@ class SongTable(DataTable[Text]):
         cursor_id, cursor_row = self.track_id, self.cursor_row
         self._tracks, self._playing, self._progress = tracks, playing, progress
         if same_rows and self._built_width:
-            self._update_cells()
+            self._update_cells(tracks)
         else:
             self._rebuild(cursor_id, cursor_row)
 
     def update_progress(self, progress: dict[int, str]) -> None:
-        if progress != self._progress:
+        changed = {track_id for track_id, _ in self._progress.items() ^ progress.items()}
+        if changed:
             self._progress = progress
-            self._update_cells()
+            self._update_cells([track for track in self._tracks if track.id in changed])
 
     def select_track(self, track_id: int) -> None:
         for row, track in enumerate(self._tracks):
@@ -126,8 +127,10 @@ class SongTable(DataTable[Text]):
             self.scroll_to(y=scroll_y, animate=False, immediate=True)
             self.move_cursor(row=max(0, row))
 
-    def _update_cells(self) -> None:
-        for track in self._tracks:
+    def _update_cells(self, tracks: list[Track]) -> None:
+        if not self._built_width:
+            return
+        for track in tracks:
             cells = self._cells(track)
             for column, old, new in zip(self.ordered_columns, self._shown[track.id], cells, strict=True):
                 if old != new or old.style != new.style:
@@ -214,6 +217,7 @@ class Shortcuts(Widget):
         ("d", "çıkar"),
         ("o", "sırala"),
         ("← →", "sar"),
+        (",", "ayarlar"),
     ]
     ALWAYS = [("?", "yardım"), ("q", "çıkış")]
 

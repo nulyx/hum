@@ -1,0 +1,91 @@
+import pytest
+
+from hum.links import Kind, parse
+
+ID = "dQw4w9WgXcQ"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        f"https://www.youtube.com/watch?v={ID}",
+        f"http://youtube.com/watch?v={ID}&t=42s",
+        f"https://m.youtube.com/watch?app=desktop&v={ID}",
+        f"https://music.youtube.com/watch?v={ID}&si=abc",
+        f"https://youtu.be/{ID}?si=xyz",
+        f"youtu.be/{ID}",
+        f"www.youtube.com/watch?v={ID}",
+        f"HTTPS://YouTube.com/watch?v={ID}",
+        f"https://www.youtube.com/shorts/{ID}",
+        f"https://www.youtube.com/live/{ID}?feature=share",
+        f"https://www.youtube.com/embed/{ID}",
+        f"https://www.youtube.com/watch?v={ID}&list=PL12345&index=3",  # liste içinden tek video
+        f"  https://youtu.be/{ID}  ",
+    ],
+)
+def test_video_links(url):
+    query = parse(url)
+    assert (query.kind, query.value) == (Kind.VIDEO, ID)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.youtube.com/playlist?list=PLabc_123-X",
+        "youtube.com/playlist?list=PLabc_123-X&si=1",
+        "https://music.youtube.com/playlist?list=PLabc_123-X",
+        "https://www.youtube.com/watch?list=PLabc_123-X",
+    ],
+)
+def test_playlist_links(url):
+    query = parse(url)
+    assert (query.kind, query.value) == (Kind.PLAYLIST, "PLabc_123-X")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.youtube.com/@tarkan",
+        "https://www.youtube.com/",
+        "https://www.youtube.com/watch?v=kisa",
+        "https://open.spotify.com/track/123",
+        "https://youtube.com.example.org/watch?v=dQw4w9WgXcQ",
+        "https://[bozuk",
+    ],
+)
+def test_other_links_are_refused(url):
+    query = parse(url)
+    assert query.kind is Kind.UNSUPPORTED
+    assert query.value
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["tarkan kuzu kuzu", "AC/DC", "Will.i.am", "...Baby One More Time", "P.S. I Love You", "'Heroes'", "youtube.com nedir", "dQw4w9WgXcQ"],
+)
+def test_plain_text_is_a_search(text):
+    query = parse(text)
+    assert (query.kind, query.value) == (Kind.SEARCH, text)
+
+
+@pytest.mark.parametrize(
+    ("text", "path"),
+    [
+        ("/müzik/a b.mp3", "/müzik/a b.mp3"),
+        ("~/Müzik", "~/Müzik"),
+        ("./a.mp3", "./a.mp3"),
+        ("'/müzik/a b.mp3'", "/müzik/a b.mp3"),
+        (r"/müzik/a\ b\ \(1\).mp3", "/müzik/a b (1).mp3"),
+        ("file:///m/a%20b.mp3", "/m/a b.mp3"),
+        (r"C:\Müzik\a.mp3", r"C:\Müzik\a.mp3"),
+        (r'"C:\Müzik\a b.mp3"', r"C:\Müzik\a b.mp3"),
+        (r"\\sunucu\müzik", r"\\sunucu\müzik"),
+    ],
+)
+def test_paths(text, path):
+    query = parse(text)
+    assert (query.kind, query.value) == (Kind.PATH, path)
+
+
+def test_empty():
+    assert parse("   ").kind is Kind.EMPTY

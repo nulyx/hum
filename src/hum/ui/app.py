@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
+from time import monotonic
 
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -13,12 +14,14 @@ from textual.screen import Screen
 from textual.theme import Theme
 from textual.widgets import OptionList, Static
 
-from ..db import READY, Database, Track
+from ..db import ERROR, QUEUED, READY, Database, Track
+from ..downloader import Downloader
 from ..library import write_tags
-from ..paths import display_path
+from ..paths import CACHE_DIR, DEFAULT_MUSIC_DIR, display_path
 from ..player import AUDIO_DEVICE_ERROR, Player
 from ..playqueue import PlayQueue
-from .dialogs import ChoiceDialog, FormDialog, HelpDialog
+from ..youtube import MP3, ORIGINAL, Video
+from .dialogs import AddDialog, ChoiceDialog, FormDialog, HelpDialog, Target, valid_folder
 from .widgets import NowPlaying, Shortcuts, Sidebar, SongTable, format_time
 
 THEME = Theme(
@@ -59,7 +62,9 @@ class MainScreen(Screen):
         Binding("e", "edit"),
         Binding("d", "remove"),
         Binding("D", "delete"),
+        Binding("t", "retry"),
         Binding("o", "sort"),
+        Binding("comma", "settings"),
         Binding("question_mark", "help"),
         Binding("q", "app.quit"),
     ]
@@ -171,6 +176,28 @@ class MainScreen(Screen):
             return
         if track.status == READY:
             self.app.start(track.id, self.playlist_id)
+        elif track.status == ERROR:
+            self.show_error(track)
+        else:
+            self.app.say(f"“{track.title}” henüz iniyor.")
+
+    def show_error(self, track: Track) -> None:
+        failed = [t.id for t in self.app.db.tracks() if t.status == ERROR]
+        choices = [("Tekrar dene", [track.id])]
+        if len(failed) > 1:
+            choices.append((f"Bütün hatalı indirmeleri tekrar dene ({len(failed)})", failed))
+        choices.append(("Kapat", []))
+        self.app.push_screen(
+            ChoiceDialog("İndirilemedi", choices, f"{track.label}\n\n{track.error}"),
+            lambda ids: ids and self.app.retry(ids),
+        )
+
+    def action_retry(self) -> None:
+        track = self.current_track()
+        if track and track.status == ERROR:
+            self.app.retry([track.id])
+        elif track:
+            self.app.say("Bu şarkıda tekrar denenecek bir hata yok.")
 
     # --- çalma ---
 
@@ -200,6 +227,9 @@ class MainScreen(Screen):
         self.app.queue.cycle_repeat()
 
     # --- şarkı ve liste işlemleri ---
+
+    def action_add(self) -> None:
+        self.app.push_screen(AddDialog(Target(self.playlist_id, self.app.music_dir)))
 
     def on_sidebar(self) -> bool:
         return self.focused is self.sidebar
@@ -314,7 +344,8 @@ class MainScreen(Screen):
             choices.append(("Dosyayı diskten kalıcı olarak sil", "file"))
             message = f"{track.label}\n{display_path(track.path)}"
         else:
-            choices[1] = ("Kütüphaneden kaldır", "library")
+            queued = track.status == QUEUED
+            choices[1] = ("İndirmeyi iptal et ve kaldır" if queued else "Kütüphaneden kaldır", "library")
             message = track.label
 
         def chosen(choice: str | None) -> None:
@@ -352,6 +383,31 @@ class MainScreen(Screen):
         if moved:
             self.app.library_changed()
 
+    def action_settings(self, start: int = 0) -> None:
+        db = self.app.db
+        mp3 = db.get("audio_format", ORIGINAL) == MP3
+
+        def chosen(choice: str | None) -> None:
+            if choice == "format":
+                db.set("audio_format", ORIGINAL if mp3 else MP3)
+                self.action_settings()
+            elif choice == "folder":
+                self.app.push_screen(
+                    FormDialog("İndirme klasörü", [("Klasör", str(self.app.music_dir))], valid_folder), folder_chosen
+                )
+
+        def folder_chosen(folder: Path | None) -> None:
+            if folder:
+                db.set("music_dir", str(folder))
+            self.action_settings(start=1)
+
+        choices = [
+            (f"İndirme biçimi: {'MP3' if mp3 else 'özgün (yeniden kodlanmaz)'}", "format"),
+            (f"İndirme klasörü: {display_path(self.app.music_dir)}", "folder"),
+        ]
+        message = "Değiştirmek için Enter. Yeni indirmelerde geçerli olur."
+        self.app.push_screen(ChoiceDialog("Ayarlar", choices, message, start), chosen)
+
     def action_help(self) -> None:
         self.app.push_screen(HelpDialog())
 
@@ -367,7 +423,19 @@ class HumApp(App):
             self.entry = entry
             self.error = error
 
-    def __init__(self, db: Database, player_factory: Callable[..., Player] = Player) -> None:
+    class TrackChanged(Message):
+        """İndirme bir şarkının kaydını değiştirdi."""
+
+        def __init__(self, track_id: int) -> None:
+            super().__init__()
+            self.track_id = track_id
+
+    def __init__(
+        self,
+        db: Database,
+        player_factory: Callable[..., Player] = Player,
+        downloader_factory: Callable[..., Downloader] = Downloader,
+    ) -> None:
         super().__init__()
         self.db = db
         self.queue = PlayQueue()
@@ -377,15 +445,21 @@ class HumApp(App):
         self.player = player_factory(
             lambda entry, error: self.post_message(self.TrackEnded(entry, error)), volume=db.get("volume", 80)
         )
+        self.downloader = downloader_factory(
+            db, CACHE_DIR / "downloads", lambda track_id: self.post_message(self.TrackChanged(track_id))
+        )
+        self._last_error_shown = 0.0
         self.register_theme(THEME)
         self.theme = "hum"
         self.main = MainScreen()
 
     def on_mount(self) -> None:
         self.push_screen(self.main)
+        self.downloader.start()
 
     def close(self) -> None:
         """Arayüz kapandıktan sonra çağrılır."""
+        self.downloader.stop()
         self.player.close()
         self.db.close()
 
@@ -400,9 +474,6 @@ class HumApp(App):
     @property
     def playing_id(self) -> int | None:
         return self.playing.id if self.playing else None
-
-    def progress(self) -> dict[int, str]:
-        return {}
 
     def _playable(self, playlist_id: int | None) -> list[int]:
         return [track.id for track in self.db.tracks(playlist_id) if track.status == READY]
@@ -464,6 +535,42 @@ class HumApp(App):
         else:
             self.play_next(finished=self.queue.repeat != "one")
 
+    # --- indirme ---
+
+    @property
+    def music_dir(self) -> Path:
+        return Path(self.db.get("music_dir", str(DEFAULT_MUSIC_DIR)))
+
+    def progress(self) -> dict[int, str]:
+        """Tablonun "İndirme" sütunu."""
+
+        def text(fraction: float | None) -> str:
+            if fraction is None:
+                return "sırada"
+            return "işleniyor" if fraction >= 1 else f"%{int(fraction * 100)}"
+
+        return {track_id: text(fraction) for track_id, fraction in self.downloader.progress().items()}
+
+    def download(self, videos: list[Video], target: Target) -> None:
+        new, existing = self.downloader.add(videos, target.playlist_id, target.folder)
+        name = "Tüm şarkılar" if target.playlist_id is None else self.db.playlist(target.playlist_id).name
+        parts = [f"{new} şarkı iniyor → {name}" if new else "", f"{existing} şarkı zaten kütüphanende" if existing else ""]
+        self.say(", ".join(part for part in parts if part) + ".")
+        self.library_changed()
+
+    def retry(self, track_ids: list[int]) -> None:
+        for track_id in track_ids:
+            self.downloader.retry(track_id)
+        self.library_changed()
+
+    def on_hum_app_track_changed(self, event: TrackChanged) -> None:
+        self.library_changed()
+        track = self.db.track(event.track_id)
+        # bağlantı koparsa bütün kuyruk hata verir; her biri için ayrı bildirim çıkmasın
+        if track and track.status == ERROR and monotonic() - self._last_error_shown > 5:
+            self._last_error_shown = monotonic()
+            self.say(f"“{track.title}” indirilemedi: {track.error}\nTekrar denemek için şarkının üzerinde t.", "error")
+
     # --- kütüphane ---
 
     def library_changed(self) -> None:
@@ -486,5 +593,6 @@ class HumApp(App):
             except OSError as error:
                 self.say(f"Dosya silinemedi: {error.strerror}", "error")
                 return
+        self.downloader.cancel(track_id)
         self.db.delete_track(track_id)
         self.library_changed()
