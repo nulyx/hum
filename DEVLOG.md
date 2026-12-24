@@ -4,6 +4,10 @@ Added features, newest first.
 
 ## 2026-12-25
 
+### 0.4.1
+
+- Fixed: listening to a search result (`p`) often failed with "broken or unsupported format". hum now waits until YouTube opens the address, usually less than a second.
+
 ### 0.4.0
 
 - A search is no longer limited to 10 results: it starts with 20 and more load while scrolling down.

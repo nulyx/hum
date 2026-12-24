@@ -22,6 +22,7 @@ from textual.widgets.selection_list import Selection
 from .. import library, youtube
 from ..links import Kind, parse
 from ..paths import display_path
+from ..player import AUDIO_DEVICE_ERROR
 from ..youtube import Video
 from .jobs import run_in_background
 from .widgets import Sidebar, color, count, fit, format_time
@@ -489,8 +490,10 @@ class AddDialog(Dialog):
     def _listening_ended(self, entry: int, error: str | None) -> None:
         if self._listener and entry == self._listener.entry:
             self._stop_listening()
-            if error:
+            if error == AUDIO_DEVICE_ERROR:
                 self._say(error, error=True)
+            elif error:
+                self._say("This video could not be played. Press p to try again.", error=True)
 
     def _stop_listening(self) -> None:
         if self._listening is None:

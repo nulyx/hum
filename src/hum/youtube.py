@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import errno
 import re
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,6 +17,7 @@ from .paths import CACHE_DIR
 
 ORIGINAL = "original"
 MP3 = "mp3"
+OPEN_SECONDS = 12  # how long to wait for YouTube to open a stream address
 
 _UNAVAILABLE = {"[Private video]", "[Deleted video]"}
 
@@ -100,7 +102,25 @@ def stream(video_id: str) -> tuple[str, dict[str, str]]:
     """(address, HTTP headers) to listen to a video without downloading it."""
     with _client(format="bestaudio/best", noplaylist=True) as client:
         info = client.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
-    return info["url"], info.get("http_headers") or {}
+        address, headers = info["url"], info.get("http_headers") or {}
+        _wait_until_open(client, address, headers)
+    return address, headers
+
+
+def _wait_until_open(client, address: str, headers: dict[str, str]) -> None:
+    """YouTube often refuses a new address for the first seconds, which a player takes for a broken file."""
+    from yt_dlp.networking import Request
+    from yt_dlp.networking.exceptions import HTTPError
+
+    deadline = time.monotonic() + OPEN_SECONDS
+    while True:
+        try:
+            client.urlopen(Request(address, headers={**headers, "Range": "bytes=0-"})).close()
+            return
+        except HTTPError as error:
+            if error.status != 403 or time.monotonic() > deadline:
+                raise DownloadFailed("YouTube did not let this video be played. Try again in a moment.") from error
+        time.sleep(0.3)
 
 
 def download(
