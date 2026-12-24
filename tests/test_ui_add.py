@@ -3,6 +3,8 @@
 import threading
 
 import pytest
+from test_downloader import fake_fetch
+from test_ui import FakePlayer
 
 from hum import youtube
 from hum.db import ERROR, READY
@@ -10,9 +12,6 @@ from hum.downloader import Downloader
 from hum.ui.app import HumApp
 from hum.ui.dialogs import AddDialog, ResultList
 from hum.youtube import Video
-
-from test_downloader import fake_fetch
-from test_ui import FakePlayer
 
 RESULTS = [Video(letter * 11, f"Şarkı {letter} [Live]", "Kanal", 60) for letter in "abc"]
 RESULTS.append(Video("ddddddddddd", "Yayın", "Kanal", live=True))

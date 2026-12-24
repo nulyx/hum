@@ -4,6 +4,7 @@ Eklenen özellikler, en yenisi üstte.
 
 ## 2026-12-25
 
+- README: kurulum, şarkı ekleme, kısayollar, sorun giderme.
 - Ayarlar (`,`): indirme biçimi (özgün ya da MP3) ve indirme klasörü.
 - Şarkı ekleme (`/`): tek kutuya YouTube linki, oynatma listesi, arama sözü ya da dosya/klasör yolu. Arama 10 sonuç gösterir, birden çok seçilebilir. Hedef liste ve klasör değiştirilebilir.
 - İndirme: arka planda en fazla 3 eşzamanlı, yüzdesi tabloda. Aynı video iki kez inmez, yarım kalan indirme sonraki açılışta sürer, hatalar açıklanır ve tekrar denenebilir.

@@ -236,17 +236,13 @@ class Database:
         self._run("UPDATE tracks SET duration = ? WHERE id = ?", duration, track_id)
 
     def set_ready(self, track_id: int, path: Path | str) -> None:
-        self._run(
-            "UPDATE tracks SET status = ?, error = NULL, path = ? WHERE id = ?", READY, str(path), track_id
-        )
+        self._run("UPDATE tracks SET status = ?, error = NULL, path = ? WHERE id = ?", READY, str(path), track_id)
 
     def set_error(self, track_id: int, message: str) -> None:
         self._run("UPDATE tracks SET status = ?, error = ? WHERE id = ?", ERROR, message, track_id)
 
     def set_queued(self, track_id: int) -> None:
-        self._run(
-            "UPDATE tracks SET status = ?, error = NULL, path = NULL WHERE id = ?", QUEUED, track_id
-        )
+        self._run("UPDATE tracks SET status = ?, error = NULL, path = NULL WHERE id = ?", QUEUED, track_id)
 
     def delete_track(self, track_id: int) -> None:
         """Şarkıyı kütüphaneden ve bütün listelerden çıkarır. Dosyaya dokunmaz."""
@@ -278,8 +274,7 @@ class Database:
         with self.transaction():
             name = self._valid_name(name)
             cursor = self._run(
-                "INSERT INTO playlists (name, position)"
-                " SELECT ?, COALESCE(MAX(position) + 1, 0) FROM playlists",
+                "INSERT INTO playlists (name, position) SELECT ?, COALESCE(MAX(position) + 1, 0) FROM playlists",
                 name,
             )
             return cursor.lastrowid
@@ -304,19 +299,20 @@ class Database:
 
     def add_to_playlist(self, playlist_id: int, track_id: int) -> bool:
         """Şarkıyı listenin sonuna ekler. Zaten listedeyse False döner."""
-        cursor = self._run(
-            "INSERT OR IGNORE INTO playlist_tracks (playlist_id, track_id, position)"
-            " SELECT ?, ?, COALESCE(MAX(position) + 1, 0) FROM playlist_tracks WHERE playlist_id = ?",
-            playlist_id,
-            track_id,
-            playlist_id,
-        )
-        return cursor.rowcount > 0
+        with self.transaction():
+            if playlist_id in self.playlists_with(track_id):
+                return False
+            self._run(
+                "INSERT INTO playlist_tracks (playlist_id, track_id, position)"
+                " SELECT ?, ?, COALESCE(MAX(position) + 1, 0) FROM playlist_tracks WHERE playlist_id = ?",
+                playlist_id,
+                track_id,
+                playlist_id,
+            )
+            return True
 
     def remove_from_playlist(self, playlist_id: int, track_id: int) -> None:
-        self._run(
-            "DELETE FROM playlist_tracks WHERE playlist_id = ? AND track_id = ?", playlist_id, track_id
-        )
+        self._run("DELETE FROM playlist_tracks WHERE playlist_id = ? AND track_id = ?", playlist_id, track_id)
 
     def playlists_with(self, track_id: int) -> set[int]:
         return {row[0] for row in self._all("SELECT playlist_id FROM playlist_tracks WHERE track_id = ?", track_id)}

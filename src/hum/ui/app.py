@@ -554,7 +554,10 @@ class HumApp(App):
     def download(self, videos: list[Video], target: Target) -> None:
         new, existing = self.downloader.add(videos, target.playlist_id, target.folder)
         name = "Tüm şarkılar" if target.playlist_id is None else self.db.playlist(target.playlist_id).name
-        parts = [f"{new} şarkı iniyor → {name}" if new else "", f"{existing} şarkı zaten kütüphanende" if existing else ""]
+        parts = [
+            f"{new} şarkı iniyor → {name}" if new else "",
+            f"{existing} şarkı zaten kütüphanende" if existing else "",
+        ]
         self.say(", ".join(part for part in parts if part) + ".")
         self.library_changed()
 

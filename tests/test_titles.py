@@ -64,7 +64,11 @@ def test_channel_names(channel, expected):
     ("raw", "channel", "expected"),
     [
         ("Tarkan - Kuzu Kuzu (Official Video)", "netd müzik", ("Tarkan", "Kuzu Kuzu")),
-        ("Queen – Bohemian Rhapsody (Official Video Remastered)", "Queen Official", ("Queen", "Bohemian Rhapsody (Remastered)")),
+        (
+            "Queen – Bohemian Rhapsody (Official Video Remastered)",
+            "Queen Official",
+            ("Queen", "Bohemian Rhapsody (Remastered)"),
+        ),
         ("a-ha - Take On Me", "a-ha", ("a-ha", "Take On Me")),
         ("Blank Space", "TaylorSwiftVEVO", ("Taylor Swift", "Blank Space")),
         ("Never Gonna Give You Up - Rick Astley", "Rick Astley", ("Rick Astley", "Never Gonna Give You Up")),

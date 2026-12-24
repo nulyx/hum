@@ -149,14 +149,20 @@ def download(
 _UPDATE_HINT = "YouTube değişmiş olabilir; hum'u güncellemeyi dene (README, “Sorun giderme”)."
 _MESSAGES = [
     (r"private video|video is private", "Video gizli."),
-    (r"confirm your age|age.restricted|inappropriate for some users", "Video yaş sınırlı, giriş yapmadan indirilemiyor."),
+    (
+        r"confirm your age|age.restricted|inappropriate for some users",
+        "Video yaş sınırlı, giriş yapmadan indirilemiyor.",
+    ),
     (r"not a bot", "YouTube bu ağdan gelen istekleri geçici olarak engelledi. Bir süre sonra tekrar dene."),
     (r"members.only|join this channel", "Video yalnızca kanal üyelerine açık."),
     (r"in your country|geo.?restrict", "Video bulunduğun ülkede açık değil."),
     (r"copyright", "Video telif hakkı nedeniyle kaldırılmış."),
     (r"premieres in|live event will begin", "Video henüz yayınlanmadı."),
     (r"playlist does not exist|unviewable", "Oynatma listesi bulunamadı ya da gizli."),
-    (r"video unavailable|is unavailable|not available|has been removed|removed by|account.*terminated", "Video kaldırılmış ya da kullanılamıyor."),
+    (
+        r"video unavailable|is unavailable|not available|has been removed|removed by|account.*terminated",
+        "Video kaldırılmış ya da kullanılamıyor.",
+    ),
     (r"http error 429|too many requests", "YouTube çok fazla istek aldı. Bir süre sonra tekrar dene."),
     (
         r"getaddrinfo|name resolution|name or service|nodename|network is unreachable|failed to resolve"

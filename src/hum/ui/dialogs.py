@@ -156,7 +156,7 @@ class ResultList(SelectionList[Video]):
 
 
 class AddDialog(Dialog):
-    """"/" penceresi: link, arama sözü ya da dosya yolu alan tek kutu."""
+    """ "/" penceresi: link, arama sözü ya da dosya yolu alan tek kutu."""
 
     BINDINGS = [Binding("ctrl+t", "change_target", priority=True)]
     RESULT_HINT = "Boşluk seç · Enter indir · / yeni arama · Ctrl+T hedef · Esc kapat"
@@ -378,7 +378,10 @@ class AddDialog(Dialog):
 
         def added(counts: tuple[int, int]) -> None:
             new, existing = counts
-            parts = [f"{new} dosya eklendi" if new else "", f"{existing} dosya zaten kütüphanendeydi" if existing else ""]
+            parts = [
+                f"{new} dosya eklendi" if new else "",
+                f"{existing} dosya zaten kütüphanendeydi" if existing else "",
+            ]
             self.app.say(", ".join(part for part in parts if part) + ".")
             self.app.library_changed()
             self.dismiss(None)

@@ -22,7 +22,21 @@ _PHRASES = [
     r"official",
 ]
 # Yalnızca parantez içinde ya da "|" ile ayrılmışken ek sayılan sözler
-_WEAK = [r"music", r"video", r"audio", r"clip", r"klip", r"mv", r"version", r"versiyon", r"upgrade", r"and", r"in", r"ve", r"\d{4}"]
+_WEAK = [
+    r"music",
+    r"video",
+    r"audio",
+    r"clip",
+    r"klip",
+    r"mv",
+    r"version",
+    r"versiyon",
+    r"upgrade",
+    r"and",
+    r"in",
+    r"ve",
+    r"\d{4}",
+]
 
 _PHRASE = re.compile(rf"(?<![\w'])(?:{'|'.join(_PHRASES)})(?![\w'])", re.IGNORECASE)
 _WEAK_WORD = re.compile(rf"(?<!\w)(?:{'|'.join(_WEAK)})(?!\w)", re.IGNORECASE)
@@ -83,7 +97,7 @@ def clean_text(text: str) -> str:
 
 
 def clean_channel(channel: str) -> str:
-    """"Tarkan - Topic" -> "Tarkan", "TaylorSwiftVEVO" -> "Taylor Swift"."""
+    """ "Tarkan - Topic" -> "Tarkan", "TaylorSwiftVEVO" -> "Taylor Swift"."""
     name = _TOPIC.sub("", channel.strip())
     without_vevo = _VEVO.sub("", name)
     if without_vevo and without_vevo != name:

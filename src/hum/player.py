@@ -43,9 +43,7 @@ class Player:
         self.paused = False
         self.entry: int | None = None  # yüklü dosya, yoksa None
         self._volume = volume
-        self._mpv = mpv.MPV(
-            vid="no", ytdl=False, volume=volume, volume_max=100, audio_client_name="hum", **options
-        )
+        self._mpv = mpv.MPV(vid="no", ytdl=False, volume=volume, volume_max=100, audio_client_name="hum", **options)
         self._mpv.observe_property("time-pos", self._position_changed)
         self._mpv.observe_property("duration", self._duration_changed)
         end_file = mpv.MpvEventEndFile

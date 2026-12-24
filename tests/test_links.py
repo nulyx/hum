@@ -61,7 +61,16 @@ def test_other_links_are_refused(url):
 
 @pytest.mark.parametrize(
     "text",
-    ["tarkan kuzu kuzu", "AC/DC", "Will.i.am", "...Baby One More Time", "P.S. I Love You", "'Heroes'", "youtube.com nedir", "dQw4w9WgXcQ"],
+    [
+        "tarkan kuzu kuzu",
+        "AC/DC",
+        "Will.i.am",
+        "...Baby One More Time",
+        "P.S. I Love You",
+        "'Heroes'",
+        "youtube.com nedir",
+        "dQw4w9WgXcQ",
+    ],
 )
 def test_plain_text_is_a_search(text):
     query = parse(text)

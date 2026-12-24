@@ -187,7 +187,10 @@ def test_mp3_setting(db, make, tmp_path):
     ("raw", "expected"),
     [
         ("ERROR: [youtube] x: Video unavailable. This video has been removed by the uploader", "kaldırılmış"),
-        ("ERROR: [youtube] x: Sign in to confirm your age. This video may be inappropriate for some users.", "yaş sınırlı"),
+        (
+            "ERROR: [youtube] x: Sign in to confirm your age. This video may be inappropriate for some users.",
+            "yaş sınırlı",
+        ),
         ("ERROR: [youtube] x: Sign in to confirm you’re not a bot.", "geçici olarak engelledi"),
         ("<urlopen error [Errno -3] Temporary failure in name resolution>", "İnternet bağlantısı"),
         ("ERROR: unable to download video data: HTTP Error 403: Forbidden", "güncellemeyi dene"),

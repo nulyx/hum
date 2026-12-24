@@ -69,7 +69,9 @@ class Downloader:
             for video in videos:
                 track = self._db.track_by_youtube_id(video.id)
                 if track is None:
-                    artist, title = split_title(video.title, video.channel) if video.title else ("", f"youtu.be/{video.id}")
+                    artist, title = (
+                        split_title(video.title, video.channel) if video.title else ("", f"youtu.be/{video.id}")
+                    )
                     track_id = self._db.add_track(
                         title, artist, video.duration, youtube_id=video.id, status=QUEUED, folder=folder
                     )
@@ -137,7 +139,12 @@ class Downloader:
         on_progress(0.0)
         try:
             source = self._fetch(
-                track.youtube_id, folder, self._db.get("audio_format", youtube.ORIGINAL), on_info, on_progress, cancelled
+                track.youtube_id,
+                folder,
+                self._db.get("audio_format", youtube.ORIGINAL),
+                on_info,
+                on_progress,
+                cancelled,
             )
             self._finish(track_id, source)
         except Cancelled:

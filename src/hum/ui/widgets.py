@@ -185,7 +185,11 @@ class NowPlaying(Widget):
         track, paused, position, duration, volume, shuffle, repeat = self._state
         width = self.content_size.width
         modes = key_hints(
-            [("+-", f"ses {volume}"), ("s", f"karıştır: {'açık' if shuffle else 'kapalı'}"), ("r", f"tekrar: {self.REPEAT[repeat]}")]
+            [
+                ("+-", f"ses {volume}"),
+                ("s", f"karıştır: {'açık' if shuffle else 'kapalı'}"),
+                ("r", f"tekrar: {self.REPEAT[repeat]}"),
+            ]
         )
         room = max(0, width - len(modes) - 2)
         if track is None:
@@ -199,9 +203,7 @@ class NowPlaying(Widget):
         elapsed, total = format_time(position if track else None), format_time(duration if track else None)
         bar_width = max(0, width - len(elapsed) - len(total) - 2)
         filled = int(bar_width * min(1.0, position / duration)) if track and duration else 0
-        bar = Text.assemble(
-            elapsed, " ", ("━" * filled, "#e8b26a"), ("─" * (bar_width - filled), "dim"), " ", total
-        )
+        bar = Text.assemble(elapsed, " ", ("━" * filled, "#e8b26a"), ("─" * (bar_width - filled), "dim"), " ", total)
         return Group(top, bar)
 
 
