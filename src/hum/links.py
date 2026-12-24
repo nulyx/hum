@@ -50,6 +50,15 @@ def parse(text: str) -> Query:
     return Query(Kind.SEARCH, text)
 
 
+def playlist_id(url: str) -> str | None:
+    """The playlist a YouTube link belongs to, even if the link is for a video inside it."""
+    url = url.strip()
+    if not _is_youtube(url):
+        return None
+    found = parse_qs(_split(url).query).get("list", [""])[0]
+    return found if _LIST_ID.fullmatch(found) else None
+
+
 def _as_path(text: str) -> str | None:
     """Files dragged onto the terminal may arrive quoted, backslash-escaped or as file://."""
     if len(text) > 2 and text[0] == text[-1] and text[0] in "'\"":

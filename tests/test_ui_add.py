@@ -4,7 +4,7 @@ import threading
 
 import pytest
 from test_downloader import fake_fetch
-from test_ui import FakePlayer
+from test_ui import FakePlayer, choose, fake_scanner
 
 from hum import youtube
 from hum.db import ERROR, READY
@@ -25,9 +25,10 @@ def app(db, tmp_path):
     def downloader(db, _work_dir, on_change):
         return Downloader(db, tmp_path / "work", on_change, fake_fetch)
 
-    app = HumApp(db, player_factory=FakePlayer, downloader_factory=downloader)
+    app = HumApp(db, player_factory=FakePlayer, downloader_factory=downloader, scanner_factory=fake_scanner)
     yield app
     app.downloader.stop()
+    app.scanner.stop()
 
 
 async def settle(pilot, condition):
@@ -114,8 +115,7 @@ async def test_playlist_asks_with_count(app, db, monkeypatch):
         await settle(pilot, lambda: not isinstance(app.screen, AddDialog))
         assert "“Summer”: 2 songs to download" in str(app.screen.query_one(".title").render())
         assert "1 already in your library" in str(app.screen.query_one(".message").render())
-        await pilot.press("down", "enter")  # Cancel
-        await pilot.pause()
+        await choose(pilot, "Cancel")
         assert len(db.tracks()) == 1
         assert isinstance(app.screen, AddDialog)
 
@@ -217,3 +217,125 @@ async def test_dialogs_fit_a_small_terminal(app, db, monkeypatch):
         await settle(pilot, lambda: results.size.height == 10 and fits())
         await pilot.press("space", "ctrl+t")
         await settle(pilot, lambda: not isinstance(app.screen, AddDialog) and fits())
+
+
+URL = "https://www.youtube.com/playlist?list=PL123"
+
+
+async def test_new_playlist_follows_youtube(app, db, monkeypatch):
+    online = RESULTS[:2]
+    monkeypatch.setattr(youtube, "fetch_playlist", lambda playlist_id: ("Mix", list(online)))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await type_and_enter(pilot, URL)
+        await settle(pilot, lambda: hasattr(app.screen, "_choices"))
+        await choose(pilot, "Download into a new playlist")
+        await settle(pilot, all_ready(db, 2))
+        playlist = db.playlist(app.main.playlist_id)
+        assert (playlist.name, playlist.youtube_id, playlist.count) == ("Mix (2)", "PL123", 2)  # "Mix" was taken
+
+        removed = db.tracks(playlist.id)[0]
+        db.remove_from_playlist(playlist.id, removed.id)
+        online.append(RESULTS[2])
+        await pilot.press("u")
+        await settle(pilot, all_ready(db, 3))
+        # the new song arrives, the one the user removed does not come back
+        assert {t.youtube_id for t in db.tracks(playlist.id)} == {"b" * 11, "c" * 11}
+
+        said = []
+        monkeypatch.setattr(app, "say", lambda message, severity="": said.append(message))
+        app.main.open_playlist(None)
+        await pilot.press("u")
+        await settle(pilot, lambda: len(said) == 2)
+        assert said[-1] == "Mix (2): no new songs."
+
+
+async def test_linking_an_existing_playlist(app, db, monkeypatch):
+    monkeypatch.setattr(youtube, "fetch_playlist", lambda playlist_id: ("Summer", RESULTS[:3]))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        mix = app.main.playlist_id
+        await pilot.press("tab", "e")
+        await pilot.pause()
+        link = app.screen.query("Input").last()
+        link.value = "https://youtu.be/aaaaaaaaaaa"
+        await pilot.press("enter")
+        assert app.screen is not app.main  # not a playlist link
+        link.value = URL
+        await pilot.press("enter")
+        await pilot.pause()
+        assert db.playlist(mix).youtube_id == "PL123"
+        await pilot.press("u")
+        await settle(pilot, lambda: hasattr(app.screen, "_choices"))
+        assert app.screen._title == "Get the songs of “Summer”?"
+        await choose(pilot, "Add 3 songs")
+        await settle(pilot, all_ready(db, 3))
+        assert db.playlist(mix).count == 3
+
+
+async def test_listening_to_a_search_result(app, db, tmp_path, monkeypatch):
+    path = tmp_path / "a.mp3"
+    path.write_bytes(b"x")
+    db.add_track("Library song", path=path)
+    db.set("last_playlist", None)
+    monkeypatch.setattr(youtube, "search", lambda text: RESULTS)
+    monkeypatch.setattr(youtube, "stream", lambda video_id: (f"https://stream/{video_id}", {"User-Agent": "x"}))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("enter")
+        assert not app.player.paused
+        await type_and_enter(pilot, "some song")
+        await settle(pilot, lambda: app.screen.query_one(ResultList).display)
+        dialog = app.screen
+        await pilot.press("p")
+        await settle(pilot, lambda: dialog._listener and dialog._listener.entry)
+        listener = dialog._listener
+        assert app.player.paused and listener.played == ["https://stream/" + "a" * 11]
+        await pilot.press("right")
+        assert (listener.position, app.player.position) == (10, 0)
+        await pilot.press("down", "p")
+        await settle(pilot, lambda: len(listener.played) == 2)
+        assert app.player.paused
+        await pilot.press("p")  # again: stop, the music goes on
+        assert listener.entry is None and not app.player.paused
+
+        await pilot.press("p")
+        await settle(pilot, lambda: len(listener.played) == 3)
+        listener.finish()
+        await pilot.pause()
+        assert not app.player.paused
+
+        await pilot.press("p")
+        await settle(pilot, lambda: len(listener.played) == 4)
+        app.post_message(app.MediaCommand("toggle_pause"))  # a media key silences everything
+        await pilot.pause()
+        assert listener.entry is None and app.player.paused
+
+        app.player.toggle_pause()
+        await pilot.press("p")
+        await settle(pilot, lambda: len(listener.played) == 5)
+        await pilot.press("escape")
+        await pilot.pause()
+        assert app.screen is app.main and not app.player.paused
+        assert len(db.tracks()) == 1  # nothing was downloaded
+
+
+async def test_failed_preview_lets_the_music_go_on(app, db, tmp_path, monkeypatch):
+    path = tmp_path / "a.mp3"
+    path.write_bytes(b"x")
+    db.add_track("Library song", path=path)
+    db.set("last_playlist", None)
+
+    def stream(video_id):
+        raise OSError("no connection")
+
+    monkeypatch.setattr(youtube, "search", lambda text: RESULTS)
+    monkeypatch.setattr(youtube, "stream", stream)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("enter")
+        await type_and_enter(pilot, "some song")
+        await settle(pilot, lambda: app.screen.query_one(ResultList).display)
+        await pilot.press("p")
+        await settle(pilot, lambda: app.screen.query_one("#status").has_class("problem"))
+        assert not app.player.paused

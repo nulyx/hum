@@ -1,6 +1,6 @@
 import pytest
 
-from hum.links import Kind, parse
+from hum.links import Kind, parse, playlist_id
 
 ID = "dQw4w9WgXcQ"
 
@@ -98,3 +98,11 @@ def test_paths(text, path):
 
 def test_empty():
     assert parse("   ").kind is Kind.EMPTY
+
+
+def test_playlist_of_a_link():
+    assert playlist_id("https://www.youtube.com/playlist?list=PL123") == "PL123"
+    assert playlist_id(f"https://www.youtube.com/watch?v={ID}&list=PL123&index=2") == "PL123"
+    assert playlist_id(f"https://youtu.be/{ID}") is None
+    assert playlist_id("https://example.org/?list=PL123") is None
+    assert playlist_id("PL123") is None

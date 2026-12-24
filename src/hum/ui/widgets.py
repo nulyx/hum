@@ -12,8 +12,9 @@ from rich.cells import cell_len, set_cell_size
 from rich.console import Group
 from rich.text import Text
 from textual import events
+from textual.binding import Binding
 from textual.widget import Widget
-from textual.widgets import DataTable, OptionList
+from textual.widgets import DataTable, Input, OptionList
 from textual.widgets.option_list import Option
 
 from ..db import ERROR, READY, Playlist, Track
@@ -38,8 +39,14 @@ def fit(text: str, width: int) -> str:
     return set_cell_size(text, max(0, width - 1)) + "…"
 
 
-def key_hints(pairs: Iterable[tuple[str, str]]) -> Text:
-    return Text("   ").join(Text.assemble((key, "#e8b26a"), " ", (label, "dim")) for key, label in pairs)
+def color(widget: Widget, name: str) -> str:
+    """A color of the current theme, such as "primary"."""
+    return widget.app.theme_variables[name]
+
+
+def key_hints(widget: Widget, pairs: Iterable[tuple[str, str]]) -> Text:
+    accent = color(widget, "primary")
+    return Text("   ").join(Text.assemble((key, accent), " ", (label, "dim")) for key, label in pairs)
 
 
 class Sidebar(OptionList):
@@ -50,17 +57,20 @@ class Sidebar(OptionList):
 
     def show(self, total: int, playlists: Iterable[Playlist], selected: int | None) -> None:
         options = [Option(self._row("All songs", total), id=self.ALL)]
-        options += [Option(self._row(p.name, p.count), id=str(p.id)) for p in playlists]
+        options += [Option(self._row(p.name, p.count, " ↻" if p.youtube_id else ""), id=str(p.id)) for p in playlists]
         options.append(Option(Text("+ new playlist", style="dim"), id=self.NEW))
         with self.prevent(OptionList.OptionHighlighted):
             self.clear_options()
             self.add_options(options)
             self.highlighted = self.get_option_index(self.ALL if selected is None else str(selected))
 
-    def _row(self, name: str, total: int) -> Text:
+    def _row(self, name: str, total: int, mark: str = "") -> Text:
         width = (self.scrollable_content_region.width or 24) - 2  # padding of an option
         number = str(total)
-        return Text.assemble(fit(name, width - len(number) - 1), " ", (number, "dim"), no_wrap=True)
+        room = width - len(number) - 1
+        if cell_len(name + mark) > room:
+            name = fit(name, room - cell_len(mark))
+        return Text.assemble(fit(name + mark, room), " ", (number, "dim"), no_wrap=True)
 
 
 class SongTable(DataTable[Text]):
@@ -74,6 +84,7 @@ class SongTable(DataTable[Text]):
         self._tracks: list[Track] = []
         self._playing: int | None = None
         self._progress: dict[int, str] = {}
+        self._upcoming: list[int] = []
         self._built_width = 0
 
     @property
@@ -83,10 +94,13 @@ class SongTable(DataTable[Text]):
             return self._tracks[self.cursor_row].id
         return None
 
-    def show(self, tracks: list[Track], playing: int | None, progress: dict[int, str]) -> None:
+    def show(
+        self, tracks: list[Track], playing: int | None, progress: dict[int, str], upcoming: Iterable[int] = ()
+    ) -> None:
         same_rows = [t.id for t in tracks] == [t.id for t in self._tracks]
         cursor_id, cursor_row = self.track_id, self.cursor_row
         self._tracks, self._playing, self._progress = tracks, playing, progress
+        self._upcoming = list(upcoming)
         if same_rows and self._built_width:
             self._update_cells(tracks)
         else:
@@ -143,22 +157,31 @@ class SongTable(DataTable[Text]):
 
     def _cells(self, track: Track) -> tuple[Text, ...]:
         playing = track.id == self._playing
-        style = "bold #e8b26a" if playing else "" if track.status == READY else "dim"
+        style = f"bold {color(self, 'primary')}" if playing else "" if track.status == READY else "dim"
         if track.status == ERROR:
-            download = Text("failed", style="#e06c75", justify="right")
+            download = Text("failed", style=color(self, "error"), justify="right")
         else:
-            download = Text(self._progress.get(track.id, ""), style="#8fb573", justify="right")
+            download = Text(self._progress.get(track.id, ""), style=color(self, "success"), justify="right")
 
         def cell(text: str, **options) -> Text:
             return Text(text, style=style, no_wrap=True, overflow="ellipsis", **options)
 
         return (
-            cell("▶" if playing else ""),
+            cell("▶" if playing else "»" if track.id in self._upcoming else ""),
             cell(track.title),
             cell(track.artist),
             cell(format_time(track.duration), justify="right"),
             download,
         )
+
+
+class FindBox(Input):
+    """Filters the open list while typing."""
+
+    BINDINGS = [Binding("down,enter", "to_songs"), Binding("escape", "screen.clear_find")]
+
+    def action_to_songs(self) -> None:
+        self.screen.query_one(SongTable).focus()
 
 
 class NowPlaying(Widget):
@@ -168,7 +191,7 @@ class NowPlaying(Widget):
 
     def __init__(self, **kwargs) -> None:
         super().__init__(**kwargs)
-        self._state: tuple = (None, False, 0, None, 80, False, "off")
+        self._state: tuple = (None, False, 0, None, 80, False, "off", "")
 
     def show(
         self,
@@ -179,35 +202,36 @@ class NowPlaying(Widget):
         volume: int,
         shuffle: bool,
         repeat: str,
+        sleep: str,
     ) -> None:
-        state = (track, paused, position, duration, volume, shuffle, repeat)
+        state = (track, paused, position, duration, volume, shuffle, repeat, sleep)
         if state != self._state:
             self._state = state
             self.refresh()
 
     def render(self) -> Group:
-        track, paused, position, duration, volume, shuffle, repeat = self._state
+        track, paused, position, duration, volume, shuffle, repeat, sleep = self._state
+        accent = color(self, "primary")
         width = self.content_size.width
-        modes = key_hints(
-            [
-                ("+-", f"volume {volume}"),
-                ("s", f"shuffle: {'on' if shuffle else 'off'}"),
-                ("r", f"repeat: {self.REPEAT[repeat]}"),
-            ]
-        )
+        modes = [
+            ("+-", f"volume {volume}"),
+            ("s", f"shuffle: {'on' if shuffle else 'off'}"),
+            ("r", f"repeat: {self.REPEAT[repeat]}"),
+        ]
+        modes = key_hints(self, [("z", f"sleep: {sleep}"), *modes] if sleep else modes)
         room = max(0, width - len(modes) - 2)
         if track is None:
             top = Text(fit("Nothing playing", room), style="dim")
         else:
             icon = "Ⅱ " if paused else "▶ "
             top = Text(fit(f"{icon}{track.title}" + (f"  {track.artist}" if track.artist else ""), room))
-            top.stylize("bold #e8b26a", 0, len(icon) + len(track.title))
+            top.stylize(f"bold {accent}", 0, len(icon) + len(track.title))
         top.append("  ").append(modes)
 
         elapsed, total = format_time(position if track else None), format_time(duration if track else None)
         bar_width = max(0, width - len(elapsed) - len(total) - 2)
         filled = int(bar_width * min(1.0, position / duration)) if track and duration else 0
-        bar = Text.assemble(elapsed, " ", ("━" * filled, "#e8b26a"), ("─" * (bar_width - filled), "dim"), " ", total)
+        bar = Text.assemble(elapsed, " ", ("━" * filled, accent), ("─" * (bar_width - filled), "dim"), " ", total)
         return Group(top, bar)
 
 
@@ -216,8 +240,10 @@ class Shortcuts(Widget):
 
     MAIN = [
         ("/", "add"),
+        ("f", "find"),
         ("space", "pause"),
         ("n p", "next/previous"),
+        ("x", "play next"),
         ("a", "add to playlist"),
         ("e", "edit"),
         ("d", "remove"),
@@ -229,7 +255,7 @@ class Shortcuts(Widget):
 
     def render(self) -> Text:
         for count in range(len(self.MAIN), -1, -1):
-            line = key_hints(self.MAIN[:count] + self.ALWAYS)
+            line = key_hints(self, self.MAIN[:count] + self.ALWAYS)
             if line.cell_len <= self.content_size.width:
                 break
         return line

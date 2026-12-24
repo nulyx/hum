@@ -43,7 +43,8 @@ class Player:
         self.paused = False
         self.entry: int | None = None  # the loaded file, or None
         self._volume = volume
-        self._mpv = mpv.MPV(vid="no", ytdl=False, volume=volume, volume_max=100, audio_client_name="hum", **options)
+        self._gain = 0.0
+        self._mpv = mpv.MPV(vid="no", ytdl=False, volume=volume, volume_max=200, audio_client_name="hum", **options)
         self._mpv.observe_property("time-pos", self._position_changed)
         self._mpv.observe_property("duration", self._duration_changed)
         end_file = mpv.MpvEventEndFile
@@ -66,12 +67,28 @@ class Player:
     def _duration_changed(self, _name: str, value: float | None) -> None:
         self.duration = value
 
-    def play(self, path: Path | str) -> int:
-        self.position = 0.0
+    def play(
+        self,
+        source: Path | str,
+        gain: float = 0.0,
+        start: float = 0.0,
+        paused: bool = False,
+        headers: dict[str, str] | None = None,
+    ) -> int:
+        """Play a file or an address, from start seconds on. gain (dB) is added to the volume."""
+        self.position = start
         self.duration = None
-        self.resume()
-        result = self._mpv.command("loadfile", str(path) if os.name == "nt" else os.fsencode(path), "replace")
-        self.entry = result["playlist_entry_id"]
+        self.gain = gain
+        self.paused = self._mpv.pause = paused
+        if headers:
+            self._mpv["user-agent"] = headers.get("User-Agent", "")
+        arguments = ["replace"]
+        if start:
+            if self._mpv.mpv_version_tuple >= (0, 38, 0):
+                arguments.append("-1")
+            arguments.append(f"start={start:.2f}")
+        name = str(source) if os.name == "nt" else os.fsencode(source)
+        self.entry = self._mpv.command("loadfile", name, *arguments)["playlist_entry_id"]
         return self.entry
 
     def stop(self) -> None:
@@ -79,10 +96,6 @@ class Player:
         self._mpv.command("stop")
         self.position = 0.0
         self.duration = None
-
-    def resume(self) -> None:
-        self.paused = False
-        self._mpv.pause = False
 
     def toggle_pause(self) -> None:
         self.paused = not self.paused
@@ -103,7 +116,20 @@ class Player:
     @volume.setter
     def volume(self, value: int) -> None:
         self._volume = max(0, min(100, value))
-        self._mpv.volume = self._volume
+        self._apply_volume()
+
+    @property
+    def gain(self) -> float:
+        return self._gain
+
+    @gain.setter
+    def gain(self, value: float) -> None:
+        self._gain = value
+        self._apply_volume()
+
+    def _apply_volume(self) -> None:
+        # mpv's volume is cubic: 60 * log10(volume / 100) dB
+        self._mpv.volume = self._volume * 10 ** (self._gain / 60)
 
     def close(self) -> None:
         self._mpv.terminate()

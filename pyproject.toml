@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hum"
-version = "0.2.0"
+version = "0.3.0"
 description = "A music player for the terminal"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -15,6 +15,8 @@ dependencies = [
     "python-mpv>=1.0.7",
     "mutagen>=1.47",
     "platformdirs>=4.3",
+    # media keys and desktop media controls (MPRIS)
+    "dbus-fast>=5.2; sys_platform == 'linux'",
 ]
 
 [project.scripts]

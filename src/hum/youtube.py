@@ -91,6 +91,13 @@ def fetch_playlist(playlist_id: str) -> tuple[str, list[Video]]:
     return result.get("title") or "Playlist", list(videos.values())
 
 
+def stream(video_id: str) -> tuple[str, dict[str, str]]:
+    """(address, HTTP headers) to listen to a video without downloading it."""
+    with _client(format="bestaudio/best", noplaylist=True) as client:
+        info = client.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
+    return info["url"], info.get("http_headers") or {}
+
+
 def download(
     video_id: str,
     folder: Path,

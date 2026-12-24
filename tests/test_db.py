@@ -1,8 +1,9 @@
+import sqlite3
 import threading
 
 import pytest
 
-from hum.db import ERROR, QUEUED, READY, Database, InvalidName
+from hum.db import _SCHEMA, ERROR, QUEUED, READY, Database, InvalidName
 
 
 def titles(db, playlist_id=None):
@@ -170,3 +171,44 @@ def test_use_from_many_threads(db):
         thread.join()
     assert errors == []
     assert db.playlist(mix).count == 100
+
+
+def test_database_of_the_first_release_is_upgraded(tmp_path):
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.executescript(_SCHEMA)  # the original schema, without the migrations
+    old.execute("INSERT INTO tracks (title, artist, path, edited) VALUES ('Song', 'Artist', '/m/a.opus', 1)")
+    old.execute("INSERT INTO playlists (name, position) VALUES ('Mix', 0)")
+    old.execute("INSERT INTO playlist_tracks VALUES (1, 1, 0)")
+    old.commit()
+    old.close()
+    for _ in range(2):  # opening it again must not fail either
+        db = Database(path)
+        (track,) = db.tracks(1)
+        assert (track.title, track.path, track.gain, track.edited) == ("Song", "/m/a.opus", None, True)
+        assert db.playlist(1).youtube_id is None
+        db.close()
+
+
+def test_gain_is_measured_again_for_a_new_file(db):
+    track_id = db.add_track("A", path="/m/a.opus", youtube_id="aaaaaaaaaaa")
+    assert [t.id for t in db.tracks_without_gain()] == [track_id]
+    db.set_gain(track_id, -4.5)
+    assert db.track(track_id).gain == -4.5
+    assert db.tracks_without_gain() == []
+    db.set_queued(track_id)
+    db.set_ready(track_id, "/m/b.opus")
+    assert db.track(track_id).gain is None
+
+
+def test_followed_playlist(db):
+    mix = db.create_playlist("Mix")
+    db.follow(mix, "PL1")
+    db.add_followed_videos(mix, ["a", "b", "a"])
+    assert db.playlist(mix).youtube_id == "PL1"
+    assert db.followed_videos(mix) == {"a", "b"}
+    db.follow(mix, "PL1")  # no change, nothing is forgotten
+    assert db.followed_videos(mix) == {"a", "b"}
+    db.follow(mix, None)
+    assert db.playlist(mix).youtube_id is None
+    assert db.followed_videos(mix) == set()

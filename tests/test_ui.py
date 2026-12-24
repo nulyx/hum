@@ -4,8 +4,10 @@ import itertools
 
 import pytest
 
-from hum.ui.app import HumApp
-from hum.ui.widgets import Sidebar, fit, format_time
+from hum.loudness import LoudnessScanner
+from hum.ui.app import AFTER_SONG, HumApp
+from hum.ui.dialogs import ChoiceDialog
+from hum.ui.widgets import NowPlaying, Sidebar, fit, format_time
 
 
 class FakePlayer:
@@ -13,12 +15,13 @@ class FakePlayer:
         self.on_end = on_end
         self.volume = volume
         self.position, self.duration, self.paused, self.entry = 0.0, None, False, None
+        self.gain = 0.0
         self.played = []
         self._entries = itertools.count(1)
 
-    def play(self, path):
+    def play(self, path, gain=0.0, start=0.0, paused=False, headers=None):
         self.entry = next(self._entries)
-        self.paused = False
+        self.gain, self.position, self.paused = gain, start, paused
         self.played.append(str(path))
         return self.entry
 
@@ -38,9 +41,16 @@ class FakePlayer:
         pass
 
 
+def fake_scanner(db):
+    return LoudnessScanner(db, lambda path, started: None)
+
+
 @pytest.fixture
 def app(db):
-    return HumApp(db, player_factory=FakePlayer)
+    app = HumApp(db, player_factory=FakePlayer, scanner_factory=fake_scanner)
+    yield app
+    app.downloader.stop()
+    app.scanner.stop()
 
 
 @pytest.fixture
@@ -227,3 +237,250 @@ def test_formatting():
     assert format_time(3661) == "1:01:01"
     assert fit("abc", 5) == "abc  "
     assert fit("abcdef", 4) == "abc…"
+
+
+async def choose(pilot, text):
+    """Pick the entry of the open ChoiceDialog that starts with text."""
+    await pilot.pause()
+    labels = [label for label, _ in pilot.app.screen._choices]
+    pilot.app.screen.query_one("OptionList").highlighted = next(i for i, t in enumerate(labels) if t.startswith(text))
+    await pilot.press("enter")
+    await pilot.pause()
+
+
+def shown(app):
+    return "".join(track.title for track in app.main.songs._tracks)
+
+
+async def test_find_narrows_the_list(app, db, songs):
+    mix, (a, b, _) = songs
+    db.edit_track(b, "Gülümse", "Sezen Aksu")
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("f", *"sezen GUL")
+        assert shown(app) == "Gülümse"
+        assert app.main.query_one("#main").border_subtitle.startswith("1 of 3 songs")
+        # keys of the main screen belong to the text here
+        await pilot.press("left", "left", "right", "space", "q")
+        assert app.main.find.value == "sezen GU qL"
+        assert shown(app) == "" and app.playing_id is None
+        await pilot.press("backspace", "backspace", "enter", "enter")
+        assert app.playing_id == b
+        assert len(app.queue) == 3  # the rest of the playlist follows, not just what was found
+        await pilot.press("shift+down")
+        assert [t.id for t in db.tracks(mix)][:2] == [a, b]
+        await pilot.press("escape")
+        assert len(shown(app)) == len("AGülümseC") and app.main.songs.track_id == b
+        await pilot.press("escape")  # nothing left to close
+
+
+async def test_find_ends_when_another_list_is_opened(app, songs):
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("f", "a", "enter", "tab", "up")
+        assert app.main.playlist_id is None and shown(app) != "A"
+        assert not app.main.find.has_class("-shown")
+
+
+async def test_play_next_key(app, db, songs):
+    _, (a, b, c) = songs
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("enter", "down", "down", "x")
+        assert app.queue.upcoming == [c]
+        assert str(app.main.songs.get_row_at(2)[0]) == "»"
+        app.player.finish()
+        await pilot.pause()
+        assert app.playing_id == c
+        app.player.finish()
+        await pilot.pause()
+        assert app.playing_id == b
+        assert names(db, app.main.playlist_id) == "ABC"
+        await pilot.press("x", "x")
+        assert app.queue.upcoming == []
+        await pilot.press("x")
+        app.delete(c, with_file=False)
+        assert app.queue.upcoming == []
+
+
+async def test_sleep_timer_pauses(app, songs, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr("hum.ui.app.monotonic", lambda: now[0])
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("enter", "z")
+        await choose(pilot, "In 30 minutes")
+        now[0] += 60
+        app.main.tick()
+        assert app.sleep_label() == "29 min" and not app.player.paused
+        assert "sleep: 29 min" in app.main.query_one(NowPlaying).render().renderables[0].plain
+        now[0] += 29 * 60
+        app.main.tick()
+        assert app.player.paused and app.sleep is None and app.playing
+
+
+async def test_sleep_after_this_song(app, songs):
+    _, (a, b, _) = songs
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("enter", "z")
+        await choose(pilot, "After this song")
+        assert app.sleep_label() == AFTER_SONG
+        app.player.finish()
+        await pilot.pause()
+        assert app.playing_id == b and app.player.paused and app.sleep is None
+        await pilot.press("z")
+        await choose(pilot, "In 15")
+        await pilot.press("z")
+        await choose(pilot, "Turn the timer off")
+        assert app.sleep is None
+
+
+async def test_last_song_resumes_paused(db, songs):
+    mix, (_, b, c) = songs
+    for start in range(2):
+        app = HumApp(db, player_factory=FakePlayer, scanner_factory=fake_scanner)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            if start == 0:
+                assert app.playing_id is None
+                await pilot.press("down", "enter")
+                app.player.position = 42.0
+                app.save_position()
+            else:
+                assert app.playing_id == b
+                assert app.player.paused and app.player.position == 42.0
+                await pilot.press("space")
+                assert not app.player.paused
+                await pilot.press("n")
+                assert app.playing_id == c and app.player.position == 0.0
+                app.stop()
+                assert db.get("resume") is None
+        app.downloader.stop()
+        app.scanner.stop()
+
+
+@pytest.mark.parametrize("gone", ["file", "track", "playlist"])
+async def test_resuming_something_that_is_gone(app, db, songs, tmp_path, gone):
+    mix, (a, _, _) = songs
+    db.set("resume", {"track": a, "playlist": mix, "position": 5.0})
+    if gone == "file":
+        (tmp_path / "A.mp3").unlink()
+    elif gone == "track":
+        db.delete_track(a)
+    else:
+        db.delete_playlist(mix)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        assert app.playing_id == (a if gone == "playlist" else None)
+
+
+async def test_loudness_is_applied_and_can_be_turned_off(app, db, songs):
+    db.set_gain(songs[1][0], -6.5)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("enter")
+        assert app.player.gain == -6.5
+        await pilot.press("comma")
+        await choose(pilot, "Play all songs equally loud: on")
+        assert app.player.gain == 0.0 and db.get("normalize") is False
+        await choose(pilot, "Play all songs equally loud: off")
+        assert app.player.gain == -6.5
+
+
+async def test_theme_is_previewed_and_saved(app, db, songs):
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("enter", "comma")
+        await choose(pilot, "Theme: hum")
+        await pilot.press("down")
+        await pilot.pause()
+        assert app.theme == "catppuccin-mocha-mauve"
+        assert "#cba6f7" in app.main.songs.get_row_at(0)[1].style.lower()
+        await pilot.press("escape")
+        await pilot.pause()
+        assert app.theme == "hum"
+        await choose(pilot, "Theme: hum")
+        await choose(pilot, "Catppuccin Mocha Mauve")
+        assert db.get("theme") == "catppuccin-mocha-mauve"
+        assert isinstance(app.screen, ChoiceDialog)
+
+
+async def test_unknown_theme_falls_back(db):
+    db.set("theme", "gone")
+    app = HumApp(db, player_factory=FakePlayer, scanner_factory=fake_scanner)
+    assert app.theme == "hum"
+
+
+class FakeControls:
+    def __init__(self):
+        self.states, self.jumps = [], []
+
+    async def connect(self, command, position):
+        self.command, self.position = command, position
+        return self
+
+    def update(self, state):
+        self.states.append(state)
+
+    def seeked(self, position):
+        self.jumps.append(position)
+
+    def close(self):
+        pass
+
+
+async def test_media_controls(db, songs):
+    _, (a, b, _) = songs
+    controls = FakeControls()
+    app = HumApp(db, FakePlayer, scanner_factory=fake_scanner, media_controls=controls.connect)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+
+        async def command(*call):
+            controls.command(*call)
+            await pilot.pause()
+            app.main.tick()
+            return controls.states[-1]
+
+        assert (await command("pause")).status == "Stopped"
+        state = await command("play")
+        assert (state.status, state.track_id, state.title, state.artist) == ("Playing", a, "A", "Artist")
+        assert (await command("play")).status == "Playing"
+        assert (await command("toggle_pause")).status == "Paused"
+        assert (await command("pause")).status == "Paused"
+        assert (await command("next")).track_id == b
+        assert (await command("previous")).track_id == a
+        assert (await command("volume", 35)).volume == db.get("volume") == 35
+        assert (await command("shuffle", True)).shuffle
+        assert (await command("repeat", "one")).repeat == "one"
+        assert controls.jumps == []
+        await command("seek", 30.0)
+        assert controls.jumps == [30.0] and controls.position() == 30.0
+        await command("quit")
+    assert app._exit
+    app.downloader.stop()
+    app.scanner.stop()
+
+
+async def test_hum_works_without_a_session_bus(db, songs):
+    async def connect(command, position):
+        raise OSError("no bus")
+
+    app = HumApp(db, FakePlayer, scanner_factory=fake_scanner, media_controls=connect)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("enter")
+        assert app.playing_id
+    app.downloader.stop()
+    app.scanner.stop()
+
+
+async def test_followed_playlists_are_marked(app, db, songs):
+    for name in ("Short", "A playlist with quite a long name"):
+        db.follow(db.create_playlist(name), "PL1")
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        rows = [str(option.prompt) for option in app.main.sidebar.options]
+        assert [row.count("↻") for row in rows] == [0, 0, 1, 1, 0]
+        assert "Short ↻" in rows[2] and "… ↻" in rows[3]

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
-import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,9 +22,11 @@ from .. import library, youtube
 from ..links import Kind, parse
 from ..paths import display_path
 from ..youtube import Video
-from .widgets import Sidebar, count, fit, format_time
+from .jobs import run_in_background
+from .widgets import Sidebar, color, count, fit, format_time
 
 if TYPE_CHECKING:
+    from ..player import Player
     from .app import HumApp
 
 
@@ -40,9 +40,18 @@ class Dialog(ModalScreen):
 class ChoiceDialog(Dialog):
     """Lets the user pick one of several choices; also used for confirmations."""
 
-    def __init__(self, title: str, choices: Sequence[tuple[str, Any]], message: str = "", start: int = 0) -> None:
+    def __init__(
+        self,
+        title: str,
+        choices: Sequence[tuple[str, Any]],
+        message: str = "",
+        start: int = 0,
+        preview: Callable[[Any], None] | None = None,
+    ) -> None:
+        """preview is called with the highlighted choice."""
         super().__init__()
         self._start = start
+        self._preview = preview
         self._title = title
         self._message = message
         self._choices = choices
@@ -57,6 +66,10 @@ class ChoiceDialog(Dialog):
 
     def on_mount(self) -> None:
         self.query_one(OptionList).highlighted = self._start
+
+    def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:
+        if self._preview:
+            self._preview(self._choices[event.option_index][1])
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         self.dismiss(self._choices[event.option_index][1])
@@ -96,7 +109,9 @@ class FormDialog(Dialog):
 HELP = [
     ("Songs", [
         ("/", "add songs: link, search, file or folder"),
+        ("f", "find in this list, Esc shows all again"),
         ("Enter", "play (on a failed download: retry)"),
+        ("x", "play next, again to take it back"),
         ("a", "add to another playlist"),
         ("e", "edit title and artist"),
         ("d", "remove from this playlist (keeps the file)"),
@@ -112,15 +127,22 @@ HELP = [
         ("+ -", "volume"),
         ("s", "shuffle"),
         ("r", "repeat: off, all, one song"),
+        ("z", "sleep timer"),
+    ]),
+    ("Search results", [
+        ("Space", "select"),
+        ("p", "listen without downloading, again to stop"),
+        ("← →", "seek 10 seconds while listening"),
     ]),
     ("Playlists (left side)", [
         ("Tab", "switch between playlists and songs"),
-        ("e", "rename"),
+        ("e", "rename, or follow a YouTube playlist"),
+        ("u", "get new songs of a followed playlist (↻)"),
         ("d", "delete the playlist (keeps the songs)"),
         ("Shift+↑ ↓", "move the playlist"),
     ]),
     ("General", [
-        (",", "settings"),
+        (",", "settings: format, folder, loudness, theme"),
         ("?", "this help"),
         ("q", "quit"),
     ]),
@@ -136,20 +158,39 @@ class Target:
 
 
 class ResultList(SelectionList[Video]):
-    BINDINGS = [Binding("enter", "submit"), Binding("slash", "new_search")]
+    BINDINGS = [
+        Binding("enter", "submit"),
+        Binding("slash", "new_search"),
+        Binding("p", "listen"),
+        Binding("left", "screen.seek(-10)"),
+        Binding("right", "screen.seek(10)"),
+    ]
 
     class Submitted(Message):
         def __init__(self, videos: list[Video]) -> None:
             super().__init__()
             self.videos = videos
 
+    class Listen(Message):
+        def __init__(self, video: Video) -> None:
+            super().__init__()
+            self.video = video
+
+    def current(self) -> Video | None:
+        if self.highlighted is None:
+            return None
+        option = self.get_option_at_index(self.highlighted)
+        return None if option.disabled else option.value
+
     def action_submit(self) -> None:
-        videos = self.selected
-        if not videos and self.highlighted is not None:
-            option = self.get_option_at_index(self.highlighted)
-            videos = [] if option.disabled else [option.value]
+        current = self.current()
+        videos = self.selected or ([current] if current else [])
         if videos:
             self.post_message(self.Submitted(videos))
+
+    def action_listen(self) -> None:
+        if video := self.current():
+            self.post_message(self.Listen(video))
 
     def action_new_search(self) -> None:
         self.screen.query_one(Input).focus()
@@ -159,22 +200,18 @@ class AddDialog(Dialog):
     """The "/" dialog: a single box for a link, a search or a file path."""
 
     BINDINGS = [Binding("ctrl+t", "change_target", priority=True)]
-    RESULT_HINT = "Enter download · / search · Ctrl+T target · Esc close"
-    INPUT_HINT = "Enter search or add · Ctrl+T change target · Esc close"
+    RESULT_HINT = "p listen · Enter download · / search · Esc close"
+    INPUT_HINT = "Enter search or add · Ctrl+T target · Esc close"
 
     app: HumApp
-
-    class Finished(Message):
-        """A background job has finished."""
-
-        def __init__(self, job: int, then: Callable[[Any], None], result: Any, error: Exception | None) -> None:
-            super().__init__()
-            self.job, self.then, self.result, self.error = job, then, result, error
 
     def __init__(self, target: Target) -> None:
         super().__init__()
         self.target = target
         self._job = 0
+        self._listener: Player | None = None  # separate from the main player, which only pauses
+        self._listening: Video | None = None
+        self._interrupted = False  # the main player was playing and has to go on afterwards
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog wide"):
@@ -188,37 +225,34 @@ class AddDialog(Dialog):
     def on_mount(self) -> None:
         self.query_one(ResultList).display = False
         self._show_target()
+        self.set_interval(0.5, self._show_listening)
+
+    def on_unmount(self) -> None:
+        self._listening, listening = None, self._listening
+        if listening:
+            self._resume_main_player()
+        if self._listener:
+            self._listener.close()
 
     # --- background jobs ---
 
     def _background(self, status: str, work: Callable[[], Any], then: Callable[[Any], None]) -> None:
-        """Run work on its own thread; the result is dropped if another job starts meanwhile.
-
-        The thread is a daemon, so quitting during a search does not wait for it.
-        """
+        """Run work on its own thread; the result is dropped if another job starts meanwhile."""
         self._job += 1
         job = self._job
         self._say(status)
 
-        def run() -> None:
-            result, error = None, None
-            try:
-                result = work()
-            except Exception as caught:
-                error = caught
-            with contextlib.suppress(RuntimeError):  # the app has closed in the meantime
-                self.post_message(self.Finished(job, then, result, error))
+        def done(result: Any, error: Exception | None) -> None:
+            if job != self._job or self not in self.app.screen_stack:
+                return
+            self._say("")
+            if error is not None:
+                self._stop_listening()
+                self._say(youtube.explain(error), error=True)
+            else:
+                then(result)
 
-        threading.Thread(target=run, daemon=True).start()
-
-    def on_add_dialog_finished(self, event: Finished) -> None:
-        if event.job != self._job:
-            return
-        self._say("")
-        if event.error is not None:
-            self._say(youtube.explain(event.error), error=True)
-        else:
-            event.then(event.result)
+        run_in_background(self.app, work, done)
 
     def _say(self, message: str, error: bool = False) -> None:
         status = self.query_one("#status", Label)
@@ -230,7 +264,9 @@ class AddDialog(Dialog):
     def _show_target(self) -> None:
         playlist_id = self.target.playlist_id
         name = "All songs" if playlist_id is None else self.app.db.playlist(playlist_id).name
-        self.query_one("#target", Label).update(f"Target: {name}  ·  Folder: {display_path(self.target.folder)}")
+        self.query_one("#target", Label).update(
+            f"Target (Ctrl+T): {name}  ·  Folder: {display_path(self.target.folder)}"
+        )
 
     def action_change_target(self) -> None:
         def set_target(playlist_id: int | None, folder: Path) -> None:
@@ -269,13 +305,16 @@ class AddDialog(Dialog):
     def on_input_submitted(self, event: Input.Submitted) -> None:
         query = parse(event.value)
         self._job += 1  # the result of a running search is no longer wanted
+        self._stop_listening()
         self._say("")
         self._hide_results()
         if query.kind is Kind.VIDEO:
             self._download([Video(query.value)])
         elif query.kind is Kind.PLAYLIST:
             self._background(
-                "Reading the playlist…", lambda: youtube.fetch_playlist(query.value), self._confirm_playlist
+                "Reading the playlist…",
+                lambda: youtube.fetch_playlist(query.value),
+                lambda result: self._confirm_playlist(query.value, result),
             )
         elif query.kind is Kind.PATH:
             self._add_path(Path(query.value).expanduser())
@@ -288,7 +327,7 @@ class AddDialog(Dialog):
         self.app.download(videos, self.target)
         self.dismiss(None)
 
-    def _confirm_playlist(self, result: tuple[str, list[Video]]) -> None:
+    def _confirm_playlist(self, youtube_id: str, result: tuple[str, list[Video]]) -> None:
         title, videos = result
         if not videos:
             self._say("There is nothing to download in this playlist.", error=True)
@@ -297,14 +336,21 @@ class AddDialog(Dialog):
         new = len(videos) - known
         message = f"The playlist has {count(len(videos), 'song')}"
         message += f", {known} already in your library." if known else "."
-        self.app.push_screen(
-            ChoiceDialog(
-                f"“{title}”: {count(new, 'song')} to download" if new else f"“{title}”: nothing new",
-                [(f"Download {count(new, 'song')}" if new else "Add to the target playlist", True), ("Cancel", False)],
-                message,
-            ),
-            lambda confirmed: confirmed and self._download(videos),
-        )
+        choices = [
+            (f"Download {count(new, 'song')}" if new else "Add to the target playlist", "download"),
+            ("Download into a new playlist that follows this one", "follow"),
+            ("Cancel", None),
+        ]
+
+        def chosen(choice: str | None) -> None:
+            if choice == "download":
+                self._download(videos)
+            elif choice == "follow":
+                self.app.follow_new(title, youtube_id, videos, self.target.folder)
+                self.dismiss(None)
+
+        heading = f"“{title}”: {count(new, 'song')} to download" if new else f"“{title}”: nothing new"
+        self.app.push_screen(ChoiceDialog(heading, choices, message), chosen)
 
     # --- search results ---
 
@@ -348,6 +394,69 @@ class AddDialog(Dialog):
 
     def on_result_list_submitted(self, event: ResultList.Submitted) -> None:
         self._download(event.videos)
+
+    # --- listening without downloading ---
+
+    def on_result_list_listen(self, event: ResultList.Listen) -> None:
+        if event.video == self._listening:
+            self._job += 1  # it may still be loading
+            self._stop_listening()
+            return
+        self._stop_listening()
+        self._listening = event.video
+        if self.app.playing and not self.app.player.paused:
+            self._interrupted = True
+            self.app.player.toggle_pause()
+        self._background(
+            f"Loading “{event.video.title}”…", lambda: youtube.stream(event.video.id), self._start_listening
+        )
+
+    def _start_listening(self, stream: tuple[str, dict[str, str]]) -> None:
+        if self._listener is None:
+            self._listener = self.app.new_player(self._listening_ended)
+        address, headers = stream
+        self._listener.volume = self.app.player.volume
+        self._listener.play(address, headers=headers)
+        self._show_listening()
+
+    def _show_listening(self) -> None:
+        if self._listener and self._listener.entry is not None and self._listening:
+            time = f"{format_time(self._listener.position)} / {format_time(self._listening.duration)}"
+            status = self.query_one("#status", Label)
+            self._say(fit(f"▶ {time}  {self._listening.title}", status.size.width or 60).rstrip())
+
+    def _listening_ended(self, entry: int, error: str | None) -> None:
+        if self._listener and entry == self._listener.entry:
+            self._stop_listening()
+            if error:
+                self._say(error, error=True)
+
+    def _stop_listening(self) -> None:
+        if self._listening is None:
+            return
+        self._listening = None
+        if self._listener:
+            self._listener.stop()
+        self._say("")
+        self._resume_main_player()
+
+    def _resume_main_player(self) -> None:
+        if self._interrupted and self.app.player.paused:
+            self.app.player.toggle_pause()
+        self._interrupted = False
+
+    def silence(self) -> bool:
+        """Stop listening and leave the main player paused. Returns whether there was anything to stop."""
+        if self._listening is None:
+            return False
+        self._job += 1  # it may still be loading
+        self._interrupted = False
+        self._stop_listening()
+        return True
+
+    def action_seek(self, seconds: int) -> None:
+        if self._listener:
+            self._listener.seek(seconds)
 
     # --- local files ---
 
@@ -411,7 +520,7 @@ class HelpDialog(Dialog):
     def compose(self) -> ComposeResult:
         text = Text()
         for index, (section, keys) in enumerate(HELP):
-            text.append("\n" if index else "").append(f"{section}\n", style="bold #e8b26a")
+            text.append("\n" if index else "").append(f"{section}\n", style=f"bold {color(self, 'primary')}")
             for key, description in keys:
                 text.append(f"  {key:<11}").append(f"{description}\n")
         text.rstrip()

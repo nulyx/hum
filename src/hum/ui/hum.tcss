@@ -66,6 +66,22 @@ SongTable:focus > .datatable--cursor {
     background: $primary 30%;
 }
 
+FindBox {
+    display: none;
+    height: 1;
+    border: none;
+    padding: 0 1;
+    background: $panel;
+}
+
+FindBox:focus {
+    border: none;
+}
+
+FindBox.-shown {
+    display: block;
+}
+
 #empty {
     display: none;
     height: 1fr;

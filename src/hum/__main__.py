@@ -21,7 +21,13 @@ def main() -> int:
     from .paths import DB_PATH
     from .ui.app import HumApp
 
-    app = HumApp(Database(DB_PATH))
+    media_controls = None
+    if sys.platform == "linux":
+        from .mpris import MediaControls
+
+        media_controls = MediaControls.connect
+
+    app = HumApp(Database(DB_PATH), media_controls=media_controls)
     try:
         app.run()
     finally:

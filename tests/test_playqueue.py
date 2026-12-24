@@ -44,11 +44,11 @@ def test_shuffle_plays_everything_once():
     random.seed(1)
     queue = PlayQueue()
     queue.start(range(10), 4)
-    queue.toggle_shuffle()
+    queue.set_shuffle(not queue.shuffle)
     rest = drain(queue)
     assert sorted(rest + [4]) == list(range(10))
     assert rest != sorted(rest)
-    queue.toggle_shuffle()
+    queue.set_shuffle(not queue.shuffle)
     assert queue.current == rest[-1]
 
 
@@ -74,6 +74,36 @@ def test_sync_adds_new_and_follows_reordering():
     assert drain(queue) == [1, 5]
 
     queue.start([1, 2, 3], 1)
-    queue.toggle_shuffle()
+    queue.set_shuffle(not queue.shuffle)
     queue.sync([1, 2, 3, 4, 5])
     assert sorted(drain(queue)) == [2, 3, 4, 5]
+
+
+def test_picked_tracks_play_next_and_the_order_continues():
+    queue = PlayQueue()
+    queue.start([1, 2, 3, 4], 1)
+    assert queue.play_next(4)
+    assert queue.play_next(9)  # may come from another playlist
+    assert [queue.next(), queue.next(), queue.next()] == [4, 9, 2]
+    queue.play_next(9)
+    assert queue.next() == 9
+    assert queue.previous() == 2
+    assert queue.next() == 3
+
+
+def test_picking_twice_takes_it_back():
+    queue = PlayQueue()
+    queue.start([1, 2], 1)
+    assert queue.play_next(9)
+    assert not queue.play_next(9)
+    assert queue.next() == 2
+
+
+def test_picked_track_comes_before_repeating():
+    queue = PlayQueue()
+    queue.start([1, 2], 1)
+    queue.repeat = "one"
+    queue.play_next(9)
+    assert queue.next(finished=True) == 9
+    assert queue.next(finished=True) == 9
+    assert queue.next() == 2

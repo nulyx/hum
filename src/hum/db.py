@@ -13,6 +13,7 @@ import unicodedata
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +56,19 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 """
 
+# Changes made to the schema since the first release. PRAGMA user_version holds the number applied.
+_MIGRATIONS = [
+    """
+    ALTER TABLE tracks ADD COLUMN gain REAL;
+    ALTER TABLE playlists ADD COLUMN youtube_id TEXT;
+    CREATE TABLE followed_videos (
+        playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+        youtube_id  TEXT NOT NULL,
+        PRIMARY KEY (playlist_id, youtube_id)
+    );
+    """,
+]
+
 
 @dataclass(frozen=True, slots=True)
 class Track:
@@ -67,6 +81,7 @@ class Track:
     status: str
     error: str | None
     folder: str | None  # where to download to
+    gain: float | None  # volume change in dB that evens out loudness; None: not measured yet
     edited: bool  # title/artist edited by the user, a download must not overwrite them
 
     @property
@@ -79,14 +94,16 @@ class Playlist:
     id: int
     name: str
     count: int
+    youtube_id: str | None  # the YouTube playlist it follows
 
 
 class InvalidName(ValueError):
     """The playlist name is empty or already taken."""
 
 
+@lru_cache(maxsize=50_000)
 def sort_text(text: str) -> str:
-    """Sort key that ignores case and accents."""
+    """For sorting and finding: ignores case and accents."""
     text = unicodedata.normalize("NFKD", text.replace("ı", "i"))
     return "".join(c for c in text if not unicodedata.combining(c)).casefold()
 
@@ -104,7 +121,9 @@ def _sort_value(track: Track, key: str) -> tuple:
     raise ValueError(f"unknown sort key: {key}")
 
 
-_TRACK_COLUMNS = "t.id, t.title, t.artist, t.duration, t.path, t.youtube_id, t.status, t.error, t.folder, t.edited"
+_TRACK_COLUMNS = (
+    "t.id, t.title, t.artist, t.duration, t.path, t.youtube_id, t.status, t.error, t.folder, t.gain, t.edited"
+)
 
 
 def _track(row: tuple) -> Track:
@@ -121,6 +140,9 @@ class Database:
         self._conn.execute("PRAGMA journal_mode = WAL")
         self._conn.execute("PRAGMA foreign_keys = ON")
         self._conn.executescript(_SCHEMA)
+        (applied,) = self._conn.execute("PRAGMA user_version").fetchone()
+        for version, script in enumerate(_MIGRATIONS[applied:], applied + 1):
+            self._conn.executescript(f"BEGIN IMMEDIATE; {script} PRAGMA user_version = {version}; COMMIT;")
 
     def close(self) -> None:
         with self._lock:
@@ -236,7 +258,21 @@ class Database:
         self._run("UPDATE tracks SET duration = ? WHERE id = ?", duration, track_id)
 
     def set_ready(self, track_id: int, path: Path | str) -> None:
-        self._run("UPDATE tracks SET status = ?, error = NULL, path = ? WHERE id = ?", READY, str(path), track_id)
+        self._run(
+            "UPDATE tracks SET status = ?, error = NULL, path = ?, gain = NULL WHERE id = ?", READY, str(path), track_id
+        )
+
+    def set_gain(self, track_id: int, gain: float) -> None:
+        self._run("UPDATE tracks SET gain = ? WHERE id = ?", gain, track_id)
+
+    def tracks_without_gain(self) -> list[Track]:
+        """Tracks whose loudness has not been measured yet, newest first."""
+        rows = self._all(
+            f"SELECT {_TRACK_COLUMNS} FROM tracks t"
+            " WHERE t.status = ? AND t.path IS NOT NULL AND t.gain IS NULL ORDER BY t.id DESC",
+            READY,
+        )
+        return [_track(row) for row in rows]
 
     def set_error(self, track_id: int, message: str) -> None:
         self._run("UPDATE tracks SET status = ?, error = ? WHERE id = ?", ERROR, message, track_id)
@@ -252,7 +288,7 @@ class Database:
 
     def playlists(self) -> list[Playlist]:
         rows = self._all(
-            "SELECT p.id, p.name, COUNT(pt.track_id) FROM playlists p"
+            "SELECT p.id, p.name, COUNT(pt.track_id), p.youtube_id FROM playlists p"
             " LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id"
             " GROUP BY p.id ORDER BY p.position"
         )
@@ -287,6 +323,29 @@ class Database:
     def delete_playlist(self, playlist_id: int) -> None:
         """Delete the playlist; its tracks stay in the library."""
         self._run("DELETE FROM playlists WHERE id = ?", playlist_id)
+
+    def follow(self, playlist_id: int, youtube_id: str | None) -> None:
+        """Link the playlist to a YouTube playlist; None ends it."""
+        with self.transaction():
+            playlist = self.playlist(playlist_id)
+            if playlist is None or playlist.youtube_id == youtube_id:
+                return
+            self._run("UPDATE playlists SET youtube_id = ? WHERE id = ?", youtube_id, playlist_id)
+            self._run("DELETE FROM followed_videos WHERE playlist_id = ?", playlist_id)
+
+    def followed_videos(self, playlist_id: int) -> set[str]:
+        """Videos of the followed playlist that were handled before.
+
+        A song the user removed from the playlist is in here too, so it does not come back.
+        """
+        return {
+            row[0] for row in self._all("SELECT youtube_id FROM followed_videos WHERE playlist_id = ?", playlist_id)
+        }
+
+    def add_followed_videos(self, playlist_id: int, youtube_ids: Iterable[str]) -> None:
+        with self.transaction():
+            for youtube_id in youtube_ids:
+                self._run("INSERT OR IGNORE INTO followed_videos VALUES (?, ?)", playlist_id, youtube_id)
 
     def move_playlist(self, playlist_id: int, delta: int) -> bool:
         with self.transaction():

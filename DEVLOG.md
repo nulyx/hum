@@ -4,6 +4,21 @@ Added features, newest first.
 
 ## 2026-12-25
 
+### 0.3.0
+
+- Find (`f`): narrows the open list by title or artist while typing.
+- Media keys and desktop media controls on Linux, through MPRIS.
+- Equal loudness: every song is measured once in the background and played at a similar level. Can be turned off in the settings.
+- Listening to a search result (`p`) before downloading it.
+- Play next (`x`): puts a song next in the queue without changing the playlist.
+- Following YouTube playlists: `u` downloads the songs added since the last time.
+- hum opens with the last song, paused where it was left.
+- Sleep timer (`z`): pauses after 15 to 90 minutes or after the current song.
+- Themes: hum's own, Catppuccin and others, previewed while choosing.
+- Databases of earlier versions are upgraded when hum starts.
+
+### Earlier
+
 - The dialogs fit a terminal with 24 lines.
 - The whole project is in English now: interface, messages, comments and documentation.
 - README: installation, adding songs, shortcuts, troubleshooting.
