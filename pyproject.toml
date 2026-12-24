@@ -1,0 +1,32 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "hum"
+version = "0.1.0"
+description = "Terminalde çalışan müzik çalar"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "textual>=8.2,<9",
+    # deno: YouTube'un istediği JavaScript çalışma ortamı, pip ile birlikte gelir
+    "yt-dlp[default,deno]>=2026.12.12",
+    "python-mpv>=1.0.7",
+    "mutagen>=1.47",
+    "platformdirs>=4.3",
+]
+
+[project.scripts]
+hum = "hum.__main__:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-asyncio>=1.0"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/hum"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

@@ -1,0 +1,371 @@
+"""SQLite veritabanı: şarkılar, listeler ve ayarlar.
+
+Tek bağlantı bir kilitle korunur; arayüz ve indirme iş parçacıkları aynı
+Database nesnesini güvenle paylaşabilir.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import unicodedata
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+READY = "ready"
+QUEUED = "queued"  # sırada ya da iniyor
+ERROR = "error"
+
+SORT_KEYS = ("title", "artist", "duration", "added")
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS tracks (
+    id         INTEGER PRIMARY KEY,
+    title      TEXT NOT NULL,
+    artist     TEXT NOT NULL DEFAULT '',
+    duration   REAL,
+    path       TEXT UNIQUE,
+    youtube_id TEXT UNIQUE,
+    status     TEXT NOT NULL DEFAULT 'ready' CHECK (status IN ('ready', 'queued', 'error')),
+    error      TEXT,
+    folder     TEXT,
+    edited     INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS playlists (
+    id       INTEGER PRIMARY KEY,
+    name     TEXT NOT NULL,
+    position INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS playlist_tracks (
+    playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+    track_id    INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    position    INTEGER NOT NULL,
+    PRIMARY KEY (playlist_id, track_id)
+);
+CREATE INDEX IF NOT EXISTS playlist_tracks_track ON playlist_tracks(track_id);
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+"""
+
+
+@dataclass(frozen=True, slots=True)
+class Track:
+    id: int
+    title: str
+    artist: str
+    duration: float | None
+    path: str | None
+    youtube_id: str | None
+    status: str
+    error: str | None
+    folder: str | None  # indirilecek klasör
+    edited: bool  # başlığı/sanatçıyı kullanıcı düzenledi, indirme üzerine yazmasın
+
+    @property
+    def label(self) -> str:
+        return f"{self.artist} - {self.title}" if self.artist else self.title
+
+
+@dataclass(frozen=True, slots=True)
+class Playlist:
+    id: int
+    name: str
+    count: int
+
+
+class InvalidName(ValueError):
+    """Liste adı boş ya da zaten kullanılıyor."""
+
+
+def sort_text(text: str) -> str:
+    """Büyük/küçük harf ve aksan farkını yok sayan sıralama anahtarı."""
+    text = unicodedata.normalize("NFKD", text.replace("ı", "i"))
+    return "".join(c for c in text if not unicodedata.combining(c)).casefold()
+
+
+def _sort_value(track: Track, key: str) -> tuple:
+    title, artist = sort_text(track.title), sort_text(track.artist)
+    if key == "title":
+        return (title, artist)
+    if key == "artist":
+        return (artist, title)
+    if key == "duration":
+        return (track.duration or 0, title)
+    if key == "added":
+        return (track.id,)
+    raise ValueError(f"bilinmeyen sıralama: {key}")
+
+
+_TRACK_COLUMNS = "t.id, t.title, t.artist, t.duration, t.path, t.youtube_id, t.status, t.error, t.folder, t.edited"
+
+
+def _track(row: tuple) -> Track:
+    return Track(*row[:-1], edited=bool(row[-1]))
+
+
+class Database:
+    def __init__(self, path: Path | str) -> None:
+        if str(path) != ":memory:":
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        self._in_transaction = False
+        self._conn = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+        self._conn.execute("PRAGMA journal_mode = WAL")
+        self._conn.execute("PRAGMA foreign_keys = ON")
+        self._conn.executescript(_SCHEMA)
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        """Bloktaki yazmaların hepsi ya olur ya hiç olmaz. İç içe kullanılabilir."""
+        with self._lock:
+            if self._in_transaction:
+                yield
+                return
+            self._conn.execute("BEGIN IMMEDIATE")
+            self._in_transaction = True
+            try:
+                yield
+            except BaseException:
+                self._conn.execute("ROLLBACK")
+                raise
+            else:
+                self._conn.execute("COMMIT")
+            finally:
+                self._in_transaction = False
+
+    def _all(self, sql: str, *args: Any) -> list[tuple]:
+        with self._lock:
+            return self._conn.execute(sql, args).fetchall()
+
+    def _one(self, sql: str, *args: Any) -> tuple | None:
+        with self._lock:
+            return self._conn.execute(sql, args).fetchone()
+
+    def _run(self, sql: str, *args: Any) -> sqlite3.Cursor:
+        with self._lock:
+            return self._conn.execute(sql, args)
+
+    # --- şarkılar ---
+
+    def add_track(
+        self,
+        title: str,
+        artist: str = "",
+        duration: float | None = None,
+        path: Path | str | None = None,
+        youtube_id: str | None = None,
+        status: str = READY,
+        folder: Path | str | None = None,
+    ) -> int:
+        cursor = self._run(
+            "INSERT INTO tracks (title, artist, duration, path, youtube_id, status, folder)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            title,
+            artist,
+            duration,
+            None if path is None else str(path),
+            youtube_id,
+            status,
+            None if folder is None else str(folder),
+        )
+        return cursor.lastrowid
+
+    def track(self, track_id: int) -> Track | None:
+        row = self._one(f"SELECT {_TRACK_COLUMNS} FROM tracks t WHERE t.id = ?", track_id)
+        return _track(row) if row else None
+
+    def track_by_path(self, path: Path | str) -> Track | None:
+        row = self._one(f"SELECT {_TRACK_COLUMNS} FROM tracks t WHERE t.path = ?", str(path))
+        return _track(row) if row else None
+
+    def track_by_youtube_id(self, youtube_id: str) -> Track | None:
+        row = self._one(f"SELECT {_TRACK_COLUMNS} FROM tracks t WHERE t.youtube_id = ?", youtube_id)
+        return _track(row) if row else None
+
+    def known_youtube_ids(self, ids: Iterable[str]) -> set[str]:
+        """Verilen kimliklerden kütüphanede olanlar."""
+        known = {row[0] for row in self._all("SELECT youtube_id FROM tracks WHERE youtube_id IS NOT NULL")}
+        return known.intersection(ids)
+
+    def tracks(self, playlist_id: int | None = None) -> list[Track]:
+        """Bir listenin şarkıları; playlist_id None ise bütün kütüphane."""
+        if playlist_id is not None:
+            rows = self._all(
+                f"SELECT {_TRACK_COLUMNS} FROM tracks t JOIN playlist_tracks pt ON pt.track_id = t.id"
+                " WHERE pt.playlist_id = ? ORDER BY pt.position",
+                playlist_id,
+            )
+            return [_track(row) for row in rows]
+        tracks = [_track(row) for row in self._all(f"SELECT {_TRACK_COLUMNS} FROM tracks t")]
+        key, reverse = self.library_sort
+        return sorted(tracks, key=lambda t: _sort_value(t, key), reverse=reverse)
+
+    def queued_tracks(self) -> list[Track]:
+        rows = self._all(f"SELECT {_TRACK_COLUMNS} FROM tracks t WHERE t.status = ? ORDER BY t.id", QUEUED)
+        return [_track(row) for row in rows]
+
+    def edit_track(self, track_id: int, title: str, artist: str) -> None:
+        """Kullanıcının düzenlemesi; sonradan biten indirme bunu değiştirmez."""
+        self._run("UPDATE tracks SET title = ?, artist = ?, edited = 1 WHERE id = ?", title, artist, track_id)
+
+    def set_metadata(self, track_id: int, title: str, artist: str, duration: float | None) -> None:
+        """İndirmeden gelen bilgi; kullanıcının düzenlediği ada dokunmaz."""
+        self._run(
+            "UPDATE tracks SET title = CASE WHEN edited THEN title ELSE ? END,"
+            " artist = CASE WHEN edited THEN artist ELSE ? END,"
+            " duration = COALESCE(?, duration) WHERE id = ?",
+            title,
+            artist,
+            duration,
+            track_id,
+        )
+
+    def set_duration(self, track_id: int, duration: float) -> None:
+        self._run("UPDATE tracks SET duration = ? WHERE id = ?", duration, track_id)
+
+    def set_ready(self, track_id: int, path: Path | str) -> None:
+        self._run(
+            "UPDATE tracks SET status = ?, error = NULL, path = ? WHERE id = ?", READY, str(path), track_id
+        )
+
+    def set_error(self, track_id: int, message: str) -> None:
+        self._run("UPDATE tracks SET status = ?, error = ? WHERE id = ?", ERROR, message, track_id)
+
+    def set_queued(self, track_id: int) -> None:
+        self._run(
+            "UPDATE tracks SET status = ?, error = NULL, path = NULL WHERE id = ?", QUEUED, track_id
+        )
+
+    def delete_track(self, track_id: int) -> None:
+        """Şarkıyı kütüphaneden ve bütün listelerden çıkarır. Dosyaya dokunmaz."""
+        self._run("DELETE FROM tracks WHERE id = ?", track_id)
+
+    # --- listeler ---
+
+    def playlists(self) -> list[Playlist]:
+        rows = self._all(
+            "SELECT p.id, p.name, COUNT(pt.track_id) FROM playlists p"
+            " LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id"
+            " GROUP BY p.id ORDER BY p.position"
+        )
+        return [Playlist(*row) for row in rows]
+
+    def playlist(self, playlist_id: int) -> Playlist | None:
+        return next((p for p in self.playlists() if p.id == playlist_id), None)
+
+    def _valid_name(self, name: str, ignore_id: int | None = None) -> str:
+        name = " ".join(name.split())
+        if not name:
+            raise InvalidName("Liste adı boş olamaz.")
+        for playlist_id, existing in self._all("SELECT id, name FROM playlists"):
+            if playlist_id != ignore_id and existing.casefold() == name.casefold():
+                raise InvalidName(f"“{existing}” adında bir liste zaten var.")
+        return name
+
+    def create_playlist(self, name: str) -> int:
+        with self.transaction():
+            name = self._valid_name(name)
+            cursor = self._run(
+                "INSERT INTO playlists (name, position)"
+                " SELECT ?, COALESCE(MAX(position) + 1, 0) FROM playlists",
+                name,
+            )
+            return cursor.lastrowid
+
+    def rename_playlist(self, playlist_id: int, name: str) -> None:
+        with self.transaction():
+            name = self._valid_name(name, ignore_id=playlist_id)
+            self._run("UPDATE playlists SET name = ? WHERE id = ?", name, playlist_id)
+
+    def delete_playlist(self, playlist_id: int) -> None:
+        """Listeyi siler; içindeki şarkılar kütüphanede kalır."""
+        self._run("DELETE FROM playlists WHERE id = ?", playlist_id)
+
+    def move_playlist(self, playlist_id: int, delta: int) -> bool:
+        with self.transaction():
+            ids = [p.id for p in self.playlists()]
+            if not _shift(ids, playlist_id, delta):
+                return False
+            for position, item in enumerate(ids):
+                self._run("UPDATE playlists SET position = ? WHERE id = ?", position, item)
+            return True
+
+    def add_to_playlist(self, playlist_id: int, track_id: int) -> bool:
+        """Şarkıyı listenin sonuna ekler. Zaten listedeyse False döner."""
+        cursor = self._run(
+            "INSERT OR IGNORE INTO playlist_tracks (playlist_id, track_id, position)"
+            " SELECT ?, ?, COALESCE(MAX(position) + 1, 0) FROM playlist_tracks WHERE playlist_id = ?",
+            playlist_id,
+            track_id,
+            playlist_id,
+        )
+        return cursor.rowcount > 0
+
+    def remove_from_playlist(self, playlist_id: int, track_id: int) -> None:
+        self._run(
+            "DELETE FROM playlist_tracks WHERE playlist_id = ? AND track_id = ?", playlist_id, track_id
+        )
+
+    def playlists_with(self, track_id: int) -> set[int]:
+        return {row[0] for row in self._all("SELECT playlist_id FROM playlist_tracks WHERE track_id = ?", track_id)}
+
+    def move_track(self, playlist_id: int, track_id: int, delta: int) -> bool:
+        with self.transaction():
+            ids = [t.id for t in self.tracks(playlist_id)]
+            if not _shift(ids, track_id, delta):
+                return False
+            self._write_order(playlist_id, ids)
+            return True
+
+    def sort_playlist(self, playlist_id: int, key: str, reverse: bool = False) -> None:
+        with self.transaction():
+            tracks = sorted(self.tracks(playlist_id), key=lambda t: _sort_value(t, key), reverse=reverse)
+            self._write_order(playlist_id, [t.id for t in tracks])
+
+    def _write_order(self, playlist_id: int, track_ids: list[int]) -> None:
+        for position, track_id in enumerate(track_ids):
+            self._run(
+                "UPDATE playlist_tracks SET position = ? WHERE playlist_id = ? AND track_id = ?",
+                position,
+                playlist_id,
+                track_id,
+            )
+
+    # --- ayarlar ---
+
+    def get(self, key: str, default: Any = None) -> Any:
+        row = self._one("SELECT value FROM settings WHERE key = ?", key)
+        return json.loads(row[0]) if row else default
+
+    def set(self, key: str, value: Any) -> None:
+        self._run("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", key, json.dumps(value))
+
+    @property
+    def library_sort(self) -> tuple[str, bool]:
+        """“Tüm şarkılar” görünümünün sırası: (anahtar, ters mi)."""
+        key, reverse = self.get("library_sort", ["added", False])
+        return key, reverse
+
+    @library_sort.setter
+    def library_sort(self, value: tuple[str, bool]) -> None:
+        self.set("library_sort", list(value))
+
+
+def _shift(items: list[int], item: int, delta: int) -> bool:
+    """Öğeyi listede kaydırır; yeri değişmediyse False döner."""
+    if item not in items:
+        return False
+    old = items.index(item)
+    new = max(0, min(len(items) - 1, old + delta))
+    items.insert(new, items.pop(old))
+    return new != old

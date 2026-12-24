@@ -1,0 +1,45 @@
+"""Uygulamanın kullandığı klasörler ve dosya adı yardımcıları."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from platformdirs import user_cache_path, user_data_path, user_music_path
+
+DATA_DIR = user_data_path("hum", appauthor=False)
+CACHE_DIR = user_cache_path("hum", appauthor=False)
+DB_PATH = DATA_DIR / "hum.db"
+DEFAULT_MUSIC_DIR = user_music_path() / "hum"
+
+_FORBIDDEN = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_RESERVED = {"CON", "PRN", "AUX", "NUL"} | {f"{p}{n}" for p in ("COM", "LPT") for n in range(1, 10)}
+_MAX_BYTES = 200  # çoğu dosya sistemi 255 bayta izin verir; ek ve numara için pay kalır
+
+
+def safe_filename(name: str) -> str:
+    """Üç işletim sisteminde de geçerli bir dosya adı üretir (uzantısız)."""
+    name = re.sub(r"\s+", " ", _FORBIDDEN.sub("_", name))
+    name = name.encode("utf-8")[:_MAX_BYTES].decode("utf-8", "ignore").strip(" .")
+    if name.split(".")[0].upper() in _RESERVED:
+        name = f"_{name}"
+    return name or "adsız"
+
+
+def unique_path(folder: Path, stem: str, suffix: str) -> Path:
+    """Klasörde henüz kullanılmayan bir yol döndürür: "ad.opus", "ad (2).opus"..."""
+    path = folder / f"{stem}{suffix}"
+    number = 2
+    while path.exists():
+        path = folder / f"{stem} ({number}){suffix}"
+        number += 1
+    return path
+
+
+def display_path(path: Path | str) -> str:
+    """Ev klasörünü ~ ile kısaltır."""
+    path = Path(path)
+    try:
+        return str(Path("~") / path.relative_to(Path.home()))
+    except ValueError:
+        return str(path)
