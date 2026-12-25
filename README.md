@@ -1,6 +1,6 @@
 # hum
 
-A music player for the terminal. It searches and downloads from YouTube, plays the files on your computer and keeps playlists.
+A music player for the Linux terminal. It searches and downloads from YouTube, plays the files on your computer and keeps playlists.
 
 To use it, just type `hum`. Searching, downloading, playlists and settings all happen inside the app.
 
@@ -10,15 +10,11 @@ You need Python 3.11 or newer, mpv and ffmpeg.
 
 **1. mpv and ffmpeg**
 
-| System | Command |
+| Distribution | Command |
 | --- | --- |
 | Arch | `sudo pacman -S mpv ffmpeg` |
 | Debian, Ubuntu | `sudo apt install libmpv2 ffmpeg` |
 | Fedora | `sudo dnf install mpv-libs ffmpeg-free` |
-| macOS | `brew install mpv ffmpeg` |
-| Windows | `winget install Gyan.FFmpeg`, see below for mpv |
-
-On Windows the mpv library is added by hand: download `mpv-dev-x86_64-….7z` from [mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake/releases) and put the `libmpv-2.dll` file inside it into the folder `%LOCALAPPDATA%\hum`.
 
 If something is missing, `hum` tells you what to install when it starts.
 
@@ -26,13 +22,11 @@ If something is missing, `hum` tells you what to install when it starts.
 
 pipx installs hum in its own environment and makes the `hum` command available everywhere.
 
-| System | Command |
+| Distribution | Command |
 | --- | --- |
 | Arch | `sudo pacman -S python-pipx` |
 | Debian, Ubuntu | `sudo apt install pipx` |
 | Fedora | `sudo dnf install pipx` |
-| macOS | `brew install pipx` |
-| Windows | `py -m pip install --user pipx` |
 
 **3. hum**
 
@@ -41,7 +35,7 @@ pipx install git+https://github.com/nulyx/hum.git
 pipx ensurepath
 ```
 
-On Windows, write `py -m pipx` instead of `pipx`. If you have cloned the repository, `pipx install .` inside the folder works too.
+If you have cloned the repository, `pipx install .` inside the folder works too.
 
 Now open a new terminal and type:
 
@@ -51,7 +45,7 @@ hum
 
 ### If the terminal cannot find `hum`
 
-pipx puts the command into `~/.local/bin` (`%USERPROFILE%\.local\bin` on Windows), and the terminal only finds it if that folder is on your `PATH`. `pipx ensurepath` takes care of this, but only terminals opened afterwards notice the change. If it still does not work, add the folder yourself:
+pipx puts the command into `~/.local/bin`, and the terminal only finds it if that folder is on your `PATH`. `pipx ensurepath` takes care of this, but only terminals opened afterwards notice the change. If it still does not work, add the folder yourself:
 
 | Shell | What to do |
 | --- | --- |
@@ -134,14 +128,14 @@ These are the defaults. To change one, open the settings (`,`), choose "Keyboard
 
 ### Media keys
 
-On Linux the play, pause, next and previous keys of the keyboard work while hum is in the background, and the current song appears in the media controls of desktops such as KDE and GNOME. This uses MPRIS, so tools like `playerctl` work too.
+The play, pause, next and previous keys of the keyboard work while hum is in the background, and the current song appears in the media controls of desktops such as KDE and GNOME. This uses MPRIS, so tools like `playerctl` work too.
 
 ## Good to know
 
 - hum opens with the last song, paused where you left off. Press `Space` to go on.
 - Songs are played at a similar loudness. Each file is measured once in the background and is not modified. This can be turned off in the settings.
 - Songs follow each other without a gap, as on live albums. If you prefer them to overlap, turn on the crossfade in the settings.
-- The album cover of the current song is shown below the playlists if the terminal can show images (for example kitty, Ghostty, WezTerm, Konsole, foot, iTerm2 or Windows Terminal) and has at least 32 lines. It comes from the file, from a picture such as `cover.jpg` next to it or from YouTube. Other terminals show "Album cover: unsupported" there; turn the cover off in the settings to hide it.
+- The album cover of the current song is shown below the playlists if the terminal can show images (for example kitty, Ghostty, WezTerm, Konsole or foot) and has at least 32 lines. It comes from the file, from a picture such as `cover.jpg` next to it or from YouTube. Other terminals show "Album cover: unsupported" there; turn the cover off in the settings to hide it.
 - Listening to a search result with `p` pauses your music and lets it go on afterwards. Nothing is saved.
 - A song can be in several playlists, but there is only one copy on disk.
 - Downloads go to the `hum` folder inside your music folder. Files you add from your computer are not copied, they are played from where they are.
@@ -177,7 +171,7 @@ python -m venv .venv
 | `covers.py` | album covers |
 | `spectrum.py` | the numbers behind the visualizer |
 | `loudness.py` | measuring loudness with ffmpeg |
-| `mpris.py` | media keys and desktop controls on Linux |
+| `mpris.py` | media keys and desktop controls |
 | `ui/` | Textual interface |
 
-The tests run on Linux, macOS and Windows for every change (`.github/workflows/tests.yml`), with the real mpv library but without a sound card. hum has not been used on a real macOS or Windows computer yet.
+The tests run for every change with GitHub Actions (`.github/workflows/tests.yml`), on Ubuntu with the real mpv library but without a sound card.
