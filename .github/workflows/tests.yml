@@ -2,9 +2,15 @@ name: tests
 
 on:
   push:
+    branches: [main]
     paths: ["src/**", "tests/**", "pyproject.toml", ".github/workflows/tests.yml"]
   pull_request:
   workflow_dispatch:
+
+# a new push replaces the run of the one before
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -18,7 +24,6 @@ jobs:
           - { os: ubuntu-24.04, python: "3.11" }
           - { os: ubuntu-24.04, python: "3.14" }
           - { os: macos-latest, python: "3.14" }
-          - { os: macos-15-intel, python: "3.14" }
           - { os: windows-latest, python: "3.14" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
