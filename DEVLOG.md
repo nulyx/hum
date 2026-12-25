@@ -4,6 +4,10 @@ Added features, newest first.
 
 ## 2026-12-25
 
+### 0.6.0
+
+- hum is made for Linux only for now. The parts for macOS and Windows are removed; 0.5.2 is the last version that has them.
+
 ### 0.5.2
 
 - Fixed: terminals that support only a part of the kitty protocol, such as Warp, showed colored boxes instead of the album cover.

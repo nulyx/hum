@@ -2,20 +2,14 @@
 
 import shutil
 import subprocess
-import sys
 
 import pytest
+from dbus_fast import Variant
+from dbus_fast.aio import MessageBus
 
-pytest.importorskip("dbus_fast")
+from hum.mpris import NAME, PATH, MediaControls, State
 
-from dbus_fast import Variant  # noqa: E402
-from dbus_fast.aio import MessageBus  # noqa: E402
-
-from hum.mpris import NAME, PATH, MediaControls, State  # noqa: E402
-
-pytestmark = pytest.mark.skipif(
-    sys.platform != "linux" or not shutil.which("dbus-daemon"), reason="needs a D-Bus daemon"
-)
+pytestmark = pytest.mark.skipif(not shutil.which("dbus-daemon"), reason="needs a D-Bus daemon")
 
 
 @pytest.fixture
