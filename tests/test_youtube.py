@@ -1,4 +1,6 @@
 import io
+import subprocess
+import sys
 
 import pytest
 from yt_dlp.networking import Response
@@ -63,3 +65,52 @@ def test_stream_that_is_gone_is_not_retried(client):
     with pytest.raises(youtube.DownloadFailed):
         youtube.stream("a" * 11)
     assert len(fake.requests) == 1
+
+
+def test_loading_from_several_threads_at_once():
+    code = """
+import threading
+from hum import youtube
+errors = []
+start = threading.Barrier(8)
+def load():
+    start.wait()
+    try:
+        youtube._client().close()
+        youtube._load().networking.exceptions.HTTPError
+    except Exception as error:
+        errors.append(error)
+threads = [threading.Thread(target=load) for _ in range(8)]
+[thread.start() for thread in threads]
+[thread.join() for thread in threads]
+assert not errors, errors
+"""
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=60)
+
+
+def test_search_for_playlists(monkeypatch):
+    entries = [
+        {"id": "PL1", "title": "One", "channel": "Someone"},
+        {"id": "PL1", "title": "One"},  # repeated
+        {"id": "RDabc", "title": "Mix - endless"},
+        {"id": "RDCLAK5uy_x", "title": "Made by YouTube Music", "playlist_count": 50},
+        {"id": "PL2", "title": None},
+        None,
+    ]
+
+    class Client:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def extract_info(self, url, download, process):
+            assert url == "https://www.youtube.com/results?search_query=a+%26+b&sp=EgIQAw%3D%3D"
+            return {"entries": iter(entries)}
+
+    monkeypatch.setattr(youtube, "_client", lambda **options: Client())
+    assert list(youtube.search_playlists("a & b")) == [
+        youtube.PlaylistInfo("PL1", "One", "Someone"),
+        youtube.PlaylistInfo("RDCLAK5uy_x", "Made by YouTube Music", "", 50),
+    ]

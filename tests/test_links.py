@@ -85,7 +85,6 @@ def test_plain_text_is_a_search(text):
         ("./a.mp3", "./a.mp3"),
         ("'/musique été/a b.mp3'", "/musique été/a b.mp3"),
         (r"/musique été/a\ b\ \(1\).mp3", "/musique été/a b (1).mp3"),
-        ("file:///m/a%20b.mp3", "/m/a b.mp3"),
         (r"C:\Musique été\a.mp3", r"C:\Musique été\a.mp3"),
         (r'"C:\Musique été\a b.mp3"', r"C:\Musique été\a b.mp3"),
         (r"\\server\musique été", r"\\server\musique été"),
@@ -94,6 +93,12 @@ def test_plain_text_is_a_search(text):
 def test_paths(text, path):
     query = parse(text)
     assert (query.kind, query.value) == (Kind.PATH, path)
+
+
+@pytest.mark.parametrize("name", ["a b (1).mp3", "ab.mp3"])
+def test_file_address(tmp_path, name):
+    query = parse((tmp_path / name).as_uri())
+    assert (query.kind, query.value) == (Kind.PATH, str(tmp_path / name))
 
 
 def test_empty():

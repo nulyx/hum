@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from enum import Enum
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, urlsplit
 from urllib.request import url2pathname
 
 
@@ -77,7 +77,7 @@ def _as_path(text: str) -> str | None:
         return inner if _PATH.match(inner) else None
     if text.lower().startswith("file://"):
         parts = urlsplit(text)
-        return url2pathname(parts.path) if "%" in parts.path else unquote(parts.path)
+        return url2pathname(parts.path)  # on Windows also /C:/a.mp3 -> C:\a.mp3
     if not _PATH.match(text):
         return None
     if text[0] in "/~.":  # shell escapes such as "\ "; backslashes in Windows paths are kept
