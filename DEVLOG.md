@@ -4,6 +4,10 @@ Added features, newest first.
 
 ## 2026-12-25
 
+### 0.7.1
+
+- Fixed: older versions of kitty showed boxes instead of the thumbnail. The thumbnail is now drawn in a way that they know too.
+
 ### 0.7.0
 
 - The thumbnail of the video is shown at the bottom left instead of a square album cover, and the whole picture is visible. Songs that are not from YouTube still show their cover. It needs 26 lines instead of 32.
