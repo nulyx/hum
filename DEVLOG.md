@@ -17,6 +17,7 @@ Added features, newest first.
 - Visualizer (`v`).
 - Fixed: on Windows, files dragged onto the terminal as `file:///C:/…` were not found.
 - Fixed: a download, a cover and a search that started at the same moment could make each other fail.
+- The tests run on Linux, macOS and Windows with GitHub Actions.
 - Keyboard shortcuts can be changed in the settings. The help and all hints show the chosen keys.
 
 ### 0.4.1

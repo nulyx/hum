@@ -180,4 +180,4 @@ python -m venv .venv
 | `mpris.py` | media keys and desktop controls on Linux |
 | `ui/` | Textual interface |
 
-Tested on Linux with Python 3.11 and 3.14. macOS and Windows support is written but has not been tested on those systems yet.
+The tests run on Linux, macOS and Windows for every change (`.github/workflows/tests.yml`), with the real mpv library but without a sound card. On Windows they pass; hum has not been used on a real macOS or Windows computer yet.
