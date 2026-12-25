@@ -60,9 +60,21 @@ def test_picture_in_the_folder(db, tmp_path):
     assert covers.load(track) is None
     (tmp_path / "Folder.PNG").write_bytes(picture("blue"))
     image = covers.load(track)
-    assert image.size == (covers.SIZE, covers.SIZE) and image.getpixel((5, 5)) == (0, 0, 255)
+    assert image.size == (20, 10) and image.getpixel((5, 5)) == (0, 0, 255)
     (tmp_path / "cover.jpg").write_bytes(b"broken")
     assert covers.load(track) is None
+
+
+def test_thumbnail_comes_first_and_is_not_cropped(db, tmp_path, monkeypatch):
+    song = tmp_path / "a.mp3"
+    song.write_bytes(b"x")
+    (tmp_path / "cover.png").write_bytes(picture("blue", (10, 10)))
+    track = db.track(db.add_track("A", path=song, youtube_id="abc"))
+    monkeypatch.setattr(covers, "from_youtube", lambda video_id: picture("red", (1280, 720)))
+    image = covers.load(track)
+    assert image.size == (640, 360) and image.getpixel((0, 0)) == (255, 0, 0)
+    monkeypatch.setattr(covers, "from_youtube", lambda video_id: None)  # no connection
+    assert covers.load(track).size == (10, 10)
 
 
 def test_from_youtube_is_kept(tmp_path, monkeypatch):

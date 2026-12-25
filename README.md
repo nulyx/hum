@@ -118,7 +118,7 @@ A song you remove from the playlist does not come back, and nothing is deleted w
 | `o` | sort |
 | `Shift+↑` `Shift+↓` | move within the playlist |
 | `Tab` | switch between playlists and songs |
-| `,` | settings: download format (original or MP3) and folder, equal loudness, crossfade, album cover, keyboard shortcuts, theme |
+| `,` | settings: download format (original or MP3) and folder, equal loudness, crossfade, thumbnail, keyboard shortcuts, theme |
 | `?` | help |
 | `q` | quit |
 
@@ -135,7 +135,7 @@ The play, pause, next and previous keys of the keyboard work while hum is in the
 - hum opens with the last song, paused where you left off. Press `Space` to go on.
 - Songs are played at a similar loudness. Each file is measured once in the background and is not modified. This can be turned off in the settings.
 - Songs follow each other without a gap, as on live albums. If you prefer them to overlap, turn on the crossfade in the settings.
-- The album cover of the current song is shown below the playlists if the terminal can show images (for example kitty, Ghostty, WezTerm, Konsole or foot) and has at least 32 lines. It comes from the file, from a picture such as `cover.jpg` next to it or from YouTube. Other terminals show "Album cover: unsupported" there; turn the cover off in the settings to hide it.
+- The thumbnail of the current song's video is shown below the playlists if the terminal can show images (for example kitty, Ghostty, WezTerm, Konsole or foot) and has at least 26 lines. Songs that are not from YouTube show the cover in the file or a picture such as `cover.jpg` next to it. Other terminals show "Thumbnail: unsupported" there; turn the thumbnail off in the settings to hide it.
 - Listening to a search result with `p` pauses your music and lets it go on afterwards. Nothing is saved.
 - A song can be in several playlists, but there is only one copy on disk.
 - Downloads go to the `hum` folder inside your music folder. Files you add from your computer are not copied, they are played from where they are.
@@ -168,10 +168,10 @@ python -m venv .venv
 | `links.py`, `titles.py` | recognizing the input, cleaning titles |
 | `library.py`, `m3u.py` | local files and tags, m3u files |
 | `spotify.py` | reading Spotify playlists, finding the songs on YouTube |
-| `covers.py` | album covers |
+| `covers.py` | thumbnails and covers |
 | `spectrum.py` | the numbers behind the visualizer |
 | `loudness.py` | measuring loudness with ffmpeg |
 | `mpris.py` | media keys and desktop controls |
 | `ui/` | Textual interface |
 
-The tests run for every change with GitHub Actions (`.github/workflows/tests.yml`), on Ubuntu with the real mpv library but without a sound card.
+The tests run for every pull request with GitHub Actions (`.github/workflows/tests.yml`), on Ubuntu with the real mpv library but without a sound card.

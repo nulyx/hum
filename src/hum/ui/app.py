@@ -576,7 +576,7 @@ class MainScreen(Screen):
             (f"Download folder: {display_path(app.music_dir)}", "folder"),
             (f"Play all songs equally loud: {'on' if normalize else 'off'}", "normalize"),
             (f"Crossfade between songs: {fade_label(app.crossfade)}", "crossfade"),
-            (f"Album cover: {cover_state}", "cover"),
+            (f"Thumbnail: {cover_state}", "cover"),
             ("Keyboard shortcuts…", "keys"),
             (f"Theme: {label(app.theme)}", "theme"),
         ]
@@ -752,7 +752,8 @@ class HumApp(App):
         self.say(f"Press {self.keys.label('quit')} to quit.")
 
     def on_job_done(self, event: JobDone) -> None:
-        event.then(event.result, event.error)
+        if self.is_running:  # not while closing: the widgets are gone then
+            event.then(event.result, event.error)
 
     def tick(self) -> None:
         """Called by the main screen a few times per second."""
@@ -830,7 +831,7 @@ class HumApp(App):
             self.main.reload()
 
     def update_cover(self) -> None:
-        """Show the cover of the current song; it is loaded in the background."""
+        """Show the thumbnail or cover of the current song; it is loaded in the background."""
         track = self.playing if self.db.get("cover", True) else None
         if track is None or not self.image_widget:
             self._cover_of = None
@@ -926,7 +927,7 @@ class HumApp(App):
             self.main.reload()
 
     def on_hum_app_track_ended(self, event: TrackEnded) -> None:
-        if event.entry != self.player.entry:
+        if not self.is_running or event.entry != self.player.entry:
             return  # another track has started in the meantime
         if event.error is None:
             self._failures = 0
@@ -1121,6 +1122,8 @@ class HumApp(App):
         self.library_changed()
 
     def on_hum_app_track_changed(self, event: TrackChanged) -> None:
+        if not self.is_running:
+            return
         self.library_changed()
         track = self.db.track(event.track_id)
         # if the connection drops the whole queue fails; do not show a notification for each

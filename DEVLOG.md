@@ -4,6 +4,10 @@ Added features, newest first.
 
 ## 2026-12-25
 
+### 0.7.0
+
+- The thumbnail of the video is shown at the bottom left instead of a square album cover, and the whole picture is visible. Songs that are not from YouTube still show their cover. It needs 26 lines instead of 32.
+
 ### 0.6.0
 
 - hum is made for Linux only for now. The parts for macOS and Windows are removed; 0.5.2 is the last version that has them.
