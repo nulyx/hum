@@ -1,6 +1,7 @@
 import shutil
 import subprocess
 import time
+from pathlib import Path
 
 import pytest
 
@@ -49,7 +50,7 @@ def test_scanner_measures_each_track_once(db, tmp_path):
     scanner.wake()
     time.sleep(0.05)
     scanner.stop()
-    assert [path.rsplit("/", 1)[-1] for path in measured] == ["b.mp3", "broken.mp3", "a.mp3"]
+    assert [Path(path).name for path in measured] == ["b.mp3", "broken.mp3", "a.mp3"]
     assert {track.title: track.gain for track in db.tracks()} == {
         "a.mp3": -3.0, "b.mp3": -3.0, "broken.mp3": None, "missing": None,
     }  # fmt: skip
