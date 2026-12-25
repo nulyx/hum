@@ -3,6 +3,7 @@
 import threading
 
 import pytest
+from PIL import Image
 from test_ui import FakePlayer, app, choose, fake_scanner, names, songs  # noqa: F401
 from test_ui_add import RESULTS, all_ready, many, settle, type_and_enter
 from test_ui_add import app as add_app  # noqa: F401
@@ -202,11 +203,12 @@ class FakeImage(Widget):
 async def test_cover(db, songs):  # noqa: F811
     _, (a, b, _) = songs
     gate = threading.Event()
+    pictures = {"A": Image.new("RGB", (640, 360)), "B": Image.new("RGB", (640, 360)), "D": Image.new("RGB", (9, 9))}
 
     def load(track):
         if track.id == a:
             gate.wait(5)
-        return None if track.title == "C" else f"cover of {track.title}"
+        return pictures.get(track.title)
 
     app = HumApp(db, FakePlayer, scanner_factory=fake_scanner, image_widget=FakeImage, load_cover=load)
     async with app.run_test(size=(100, 40)) as pilot:
@@ -214,20 +216,26 @@ async def test_cover(db, songs):  # noqa: F811
         cover, image = app.main.query_one(Cover), app.main.query_one(FakeImage)
         assert not cover.display
         await pilot.press("enter", "n")
-        await settle(pilot, lambda: image.image == "cover of B")
+        await settle(pilot, lambda: image.image is pictures["B"])
         gate.set()
         await pilot.pause(0.05)
-        assert image.image == "cover of B" and cover.has_class("-shown")  # the late one of A is ignored
-        await pilot.resize_terminal(100, 24)
-        await pilot.pause()
-        assert not cover.has_class("-shown")  # no room
+        assert image.image is pictures["B"] and cover.has_class("-shown")  # the late one of A is ignored
+        for lines, room in ((26, True), (25, False)):
+            await pilot.resize_terminal(100, lines)
+            await pilot.pause()
+            assert cover.has_class("-shown") is room
+        cover.show(pictures["D"])  # a square one is higher
+        for lines, room in ((32, True), (31, False)):
+            await pilot.resize_terminal(100, lines)
+            await pilot.pause()
+            assert cover.has_class("-shown") is room
         await pilot.resize_terminal(100, 40)
         await pilot.press("n")
         await settle(pilot, lambda: not cover.has_class("-shown"))  # C has none
         await pilot.press("p")
         await settle(pilot, lambda: cover.has_class("-shown"))
         await pilot.press("comma")
-        await choose(pilot, "Album cover: on")
+        await choose(pilot, "Thumbnail: on")
         assert not cover.has_class("-shown") and db.get("cover") is False
     app.downloader.stop()
     app.scanner.stop()
@@ -245,9 +253,9 @@ async def test_cover_unsupported(db, songs):  # noqa: F811
         await pilot.press("enter")
         await pilot.pause()
         assert cover.display and cover.size.height == 1
-        assert str(cover.query_one("Static").render()) == "Album cover: unsupported"
+        assert str(cover.query_one("Static").render()) == "Thumbnail: unsupported"
         await pilot.press("comma")
-        await choose(pilot, "Album cover: unsupported by this terminal")
+        await choose(pilot, "Thumbnail: unsupported by this terminal")
         await pilot.pause()
         assert not cover.display and db.get("cover") is False  # the note can be turned off
     app.downloader.stop()

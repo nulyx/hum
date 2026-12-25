@@ -154,7 +154,7 @@ HELP: list[tuple[str, list[tuple[tuple[str, ...] | str, str]]]] = [
         (("move_up", "move_down"), "move the playlist"),
     ]),
     ("General", [
-        (("settings",), "settings: downloads, sound, cover, keys, theme"),
+        (("settings",), "settings: downloads, sound, thumbnail, keys, theme"),
         (("help",), "this help"),
         (("quit",), "quit"),
     ]),
