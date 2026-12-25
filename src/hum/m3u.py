@@ -40,7 +40,7 @@ def _local(line: str, folder: Path) -> Path:
         parts = urlsplit(line)
         return Path(url2pathname(parts.path))
     path = folder / line
-    if os.name != "nt" and "\\" in line and not path.exists():  # written on Windows
+    if "\\" in line and not path.exists():  # written on Windows
         path = folder / PureWindowsPath(line).as_posix()
     return path
 

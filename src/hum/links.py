@@ -42,7 +42,7 @@ _SPOTIFY = re.compile(
 _VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 _LIST_ID = re.compile(r"[A-Za-z0-9_-]{2,}")
 _URL = re.compile(r"^(?:https?://)?(?=[^\s/]+\.[a-z]{2,}(?:[/?#]|$))", re.IGNORECASE)
-_PATH = re.compile(r"^(?:/|~[/\\]|~$|\.{1,2}[/\\]|[A-Za-z]:[/\\]|\\\\)")
+_PATH = re.compile(r"^(?:/|~/|~$|\.{1,2}/)")
 
 
 def parse(text: str) -> Query:
@@ -77,12 +77,10 @@ def _as_path(text: str) -> str | None:
         return inner if _PATH.match(inner) else None
     if text.lower().startswith("file://"):
         parts = urlsplit(text)
-        return url2pathname(parts.path)  # on Windows also /C:/a.mp3 -> C:\a.mp3
+        return url2pathname(parts.path)
     if not _PATH.match(text):
         return None
-    if text[0] in "/~.":  # shell escapes such as "\ "; backslashes in Windows paths are kept
-        text = re.sub(r"\\([\s'\"()\[\]&;!$`\\])", r"\1", text)
-    return text
+    return re.sub(r"\\([\s'\"()\[\]&;!$`\\])", r"\1", text)  # shell escapes such as "\ "
 
 
 def _split(url: str):

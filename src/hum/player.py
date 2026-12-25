@@ -5,7 +5,6 @@ from __future__ import annotations
 import contextlib
 import math
 import os
-import sys
 import threading
 import time
 from collections.abc import Callable
@@ -13,22 +12,12 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-from .paths import DATA_DIR
-
 _AO_INIT_FAILED = -14  # MPV_ERROR_AO_INIT_FAILED
 AUDIO_DEVICE_ERROR = "The audio device could not be opened."
 
 
 def load_mpv():
     """Load python-mpv; raises OSError if libmpv cannot be found."""
-    if sys.platform == "darwin":
-        # Homebrew's folder is not on the search path of a non-Homebrew Python
-        known = os.environ.get("DYLD_FALLBACK_LIBRARY_PATH", "/usr/local/lib:/usr/lib")
-        if "/opt/homebrew/lib" not in known:
-            os.environ["DYLD_FALLBACK_LIBRARY_PATH"] = f"/opt/homebrew/lib:{known}"
-    elif os.name == "nt" and str(DATA_DIR) not in os.environ["PATH"]:
-        # the user may put libmpv-2.dll here
-        os.environ["PATH"] = f"{DATA_DIR}{os.pathsep}{os.environ['PATH']}"
     import mpv
 
     return mpv
@@ -46,7 +35,7 @@ _SCRIPTS = (
 def _without_scripts() -> dict[str, str]:
     """The options that keep mpv from starting its scripts.
 
-    They cost time and memory for nothing, and the Lua in them has crashed on Windows.
+    They cost time and memory for nothing, and the Lua in them can crash.
     """
     mpv = load_mpv()
     handle = mpv._mpv_create()
@@ -110,8 +99,9 @@ class _Deck:
         arguments = ["append" if append else "replace"]
         if self._mpv.mpv_version_tuple >= (0, 38, 0):
             arguments.append("-1")
-        name = str(source) if os.name == "nt" else os.fsencode(source)
-        return self._unique(self._mpv.command("loadfile", name, *arguments, options)["playlist_entry_id"])
+        return self._unique(
+            self._mpv.command("loadfile", os.fsencode(source), *arguments, options)["playlist_entry_id"]
+        )
 
     def play(self, source: Path | str, gain: float, start: float, paused: bool) -> None:
         self.position = start

@@ -18,7 +18,7 @@ _MAX_BYTES = 200  # most file systems allow 255 bytes; leaves room for a number 
 
 
 def safe_filename(name: str) -> str:
-    """Make a file name (without suffix) that is valid on Windows, macOS and Linux."""
+    """Make a file name (without suffix) that every file system accepts, such as the one of a USB stick."""
     name = re.sub(r"\s+", " ", _FORBIDDEN.sub("_", name))
     name = name.encode("utf-8")[:_MAX_BYTES].decode("utf-8", "ignore").strip(" .")
     if name.split(".")[0].upper() in _RESERVED:

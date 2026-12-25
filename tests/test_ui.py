@@ -438,7 +438,6 @@ class FakeControls:
 
 
 async def test_media_controls(db, songs):
-    pytest.importorskip("dbus_fast")
     _, (a, b, _) = songs
     controls = FakeControls()
     app = HumApp(db, FakePlayer, scanner_factory=fake_scanner, media_controls=controls.connect)
