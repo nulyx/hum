@@ -188,7 +188,7 @@ While the playlists on the left are focused, <kbd>e</kbd> renames the playlist o
 
 ### Media keys
 
-The play, pause, next and previous keys of the keyboard work while hum is in the background, and the current song appears in the media controls of desktops such as KDE and GNOME. This uses MPRIS, so tools like `playerctl` work too.
+The play, pause, next and previous keys of the keyboard work while hum is in the background, and the current song appears with its thumbnail or cover in the media controls of desktops such as KDE and GNOME. This uses MPRIS, so tools like `playerctl` work too.
 
 ## Good to know
 

@@ -549,6 +549,36 @@ async def test_media_controls(db, songs):
     app.scanner.stop()
 
 
+async def test_cover_in_the_media_controls(db, songs, tmp_path):
+    _, (a, _, _) = songs
+    controls = FakeControls()
+    app = HumApp(
+        db,
+        FakePlayer,
+        scanner_factory=fake_scanner,
+        media_controls=controls.connect,
+        cover_file=lambda track: tmp_path / "a b.jpg" if track.id == a else None,
+    )
+
+    def art():
+        app.main.tick()
+        return controls.states[-1].art
+
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("enter")
+        await settle(pilot, lambda: art() == (tmp_path / "a b.jpg").as_uri())
+        await pilot.press("n")
+        assert art() == ""  # not the one of the song before
+        await pilot.press("p")
+        await settle(pilot, art)
+        db.set("cover", False)
+        app.update_cover()
+        assert art() == ""
+    app.downloader.stop()
+    app.scanner.stop()
+
+
 async def test_hum_works_without_a_session_bus(db, songs):
     async def connect(command, position):
         raise OSError("no bus")

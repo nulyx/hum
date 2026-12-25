@@ -76,6 +76,28 @@ def test_thumbnail_comes_first_and_is_not_cropped(db, tmp_path, monkeypatch):
     assert covers.load(track).size == (10, 10)
 
 
+def test_as_file(db, tmp_path, monkeypatch):
+    folder, song = tmp_path / "covers", tmp_path / "a.mp3"
+    file = audio(song)
+    track = db.track(db.add_track("A", path=song))
+    assert covers.as_file(track, folder) is None
+    beside = tmp_path / "cover.png"
+    beside.write_bytes(picture("blue"))
+    assert covers.as_file(track, folder) == beside
+    if file.tags is None:
+        file.add_tags()
+    file.tags.add(APIC(encoding=3, mime="image/png", type=3, desc="front", data=picture()))
+    file.save()
+    stored = covers.as_file(track, folder)
+    assert stored.parent == folder and stored.suffix == ".png" and stored.read_bytes() == picture()
+    assert covers.as_file(track, folder) == stored
+
+    video = db.track(db.add_track("B", youtube_id="abc"))
+    monkeypatch.setattr(youtube, "thumbnail", lambda video_id: b"thumbnail")
+    assert covers.as_file(video, folder).read_bytes() == b"thumbnail"
+    assert sorted(path.name for path in folder.iterdir()) == sorted([stored.name, "abc.jpg"])
+
+
 def test_from_youtube_is_kept(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(youtube, "thumbnail", lambda video_id: calls.append(video_id) or b"data")

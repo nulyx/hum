@@ -31,6 +31,7 @@ class State:
     volume: int = 100
     shuffle: bool = False
     repeat: str = "off"
+    art: str = ""  # address of the picture
 
 
 class _Root(ServiceInterface):
@@ -108,6 +109,8 @@ class _Player(ServiceInterface):
             metadata["xesam:artist"] = Variant("as", [state.artist])
         if state.duration:
             metadata["mpris:length"] = Variant("x", int(state.duration * 1_000_000))
+        if state.art:
+            metadata["mpris:artUrl"] = Variant("s", state.art)
         return metadata
 
     @dbus_method()

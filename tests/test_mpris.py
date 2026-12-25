@@ -2,6 +2,7 @@
 
 import shutil
 import subprocess
+from dataclasses import replace
 
 import pytest
 from dbus_fast import Variant
@@ -67,10 +68,14 @@ async def test_state_is_published(private_bus):
     assert metadata["xesam:title"] == Variant("s", "Title")
     assert metadata["xesam:artist"] == Variant("as", ["Artist"])
     assert metadata["mpris:length"] == Variant("x", 200_000_000)
+    assert "mpris:artUrl" not in metadata  # it is loaded later
     assert await player.get_position() == 12_500_000
     assert await player.get_volume() == 0.5
     assert len(changes) == 1
     assert changes[0]["PlaybackStatus"] == Variant("s", "Playing")
+    controls.update(replace(state, art="file:///tmp/a.jpg"))
+    assert (await player.get_metadata())["mpris:artUrl"] == Variant("s", "file:///tmp/a.jpg")
+    assert len(changes) == 2 and list(changes[1]) == ["Metadata"]
     bus.disconnect()
     controls.close()
 

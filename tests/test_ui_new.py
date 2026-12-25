@@ -284,8 +284,9 @@ async def test_picture_in_kitty(db, songs, monkeypatch):  # noqa: F811
         await settle(pilot, lambda: written)
         assert len(written) == 1 and "a=p" in written.pop()  # the picture is not sent again
         await pilot.resize_terminal(100, 36)
-        await settle(pilot, lambda: written)
-        assert f"\x1b[{region.y - 3};" in written.pop()
+        # it may be drawn once more at the old place, before the new layout is there
+        await settle(pilot, lambda: written and f"\x1b[{region.y - 3};" in written[-1])
+        written.clear()
         await pilot.press("n")
         await settle(pilot, lambda: written and "a=p" in written[-1])
         assert "a=d,d=I" in written[0]  # the picture before is freed

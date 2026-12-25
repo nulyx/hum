@@ -4,6 +4,10 @@ Added features, newest first.
 
 ## 2026-12-25
 
+### 0.8.0
+
+- The media controls of the desktop show the thumbnail or cover of the current song, also if the terminal cannot show images. Turning the thumbnail off in the settings hides it there too.
+
 ### 0.7.2
 
 - Fixed: if the music folder was gone, for example on a USB stick, one press of `n` marked every downloaded song as failed. hum now stops after three missing files, and songs whose file is back can be played again without downloading them.

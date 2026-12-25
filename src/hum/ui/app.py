@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import threading
 from collections.abc import Awaitable, Callable
 from math import ceil
@@ -701,6 +700,7 @@ class HumApp(App):
         media_controls: Callable[..., Awaitable[Any]] | None = None,
         image_widget: Any | None = None,
         load_cover: Callable[[Track], Any] = covers.load,
+        cover_file: Callable[[Track], Path | None] = covers.as_file,
     ) -> None:
         """media_controls connects to the desktop, see mpris.MediaControls.connect; None: not available.
 
@@ -711,6 +711,8 @@ class HumApp(App):
         self.keys = Keys(db.get("keys"))
         self.image_widget = image_widget
         self._load_cover = load_cover
+        self._cover_file = cover_file
+        self._art = ""  # address of the cover, for the desktop's media controls
         self._cover_of: int | None = None  # the track whose cover is shown or being loaded
         self.queue = PlayQueue()
         self.queue_source: int | None = None  # the playlist being played; None: All songs
@@ -853,21 +855,32 @@ class HumApp(App):
             self.main.reload()
 
     def update_cover(self) -> None:
-        """Show the thumbnail or cover of the current song; it is loaded in the background."""
+        """Show the thumbnail or cover of the current song, also on the desktop; loaded in the background."""
         track = self.playing if self.db.get("cover", True) else None
         if track is None or not self.image_widget:
-            self._cover_of = None
             self.main.cover.show(track and Cover.UNSUPPORTED)
+        if track is None or not (self.image_widget or self._connect_controls):
+            self._cover_of = None
+            self._art = ""
             return
         if track.id == self._cover_of:
             return
         self._cover_of = track.id
+        self._art = ""
 
-        def loaded(image: Any, _error: Exception | None) -> None:
+        def work() -> tuple[Any, Path | None]:
+            # one after the other, so that a thumbnail is downloaded only once
+            image = self._load_cover(track) if self.image_widget else None
+            return image, self._cover_file(track) if self._connect_controls else None
+
+        def loaded(result: tuple[Any, Path | None] | None, _error: Exception | None) -> None:
             if self._cover_of == track.id and self.main.is_mounted:
-                self.main.cover.show(image)
+                image, file = result or (None, None)
+                self._art = file.as_uri() if file else ""
+                if self.image_widget:
+                    self.main.cover.show(image)
 
-        run_in_background(self, lambda: self._load_cover(track), loaded)
+        run_in_background(self, work, loaded)
 
     def _gain(self, track: Track) -> float:
         return (track.gain or 0.0) if self.db.get("normalize", True) else 0.0
@@ -982,12 +995,13 @@ class HumApp(App):
     # --- media keys and desktop controls ---
 
     async def _start_controls(self) -> None:
-        # without a session bus (for example over ssh) hum just works without them
-        with contextlib.suppress(Exception):
+        try:
             self._controls = await self._connect_controls(
                 lambda name, *arguments: self.post_message(self.MediaCommand(name, *arguments)),
                 lambda: self.player.position,
             )
+        except Exception:  # without a session bus (for example over ssh) hum just works without them
+            self._connect_controls = None
 
     def _update_controls(self) -> None:
         if not self._controls:
@@ -1005,6 +1019,7 @@ class HumApp(App):
                 player.volume,
                 self.queue.shuffle,
                 self.queue.repeat,
+                self._art,
             )
         )
         entry, position, at = self._last_position
