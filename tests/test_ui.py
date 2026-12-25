@@ -17,6 +17,7 @@ class FakePlayer:
         self.position, self.duration, self.paused, self.entry = 0.0, None, False, None
         self.gain = 0.0
         self.played = []
+        self.prepared = None
         self._entries = itertools.count(1)
 
     def play(self, path, gain=0.0, start=0.0, paused=False, headers=None):
@@ -24,6 +25,12 @@ class FakePlayer:
         self.gain, self.position, self.paused = gain, start, paused
         self.played.append(str(path))
         return self.entry
+
+    def prepare(self, path, gain=0.0, fade=0.0):
+        self.prepared = path and (str(path), gain, fade)
+
+    def release(self):
+        self.prepared = None
 
     def stop(self):
         self.entry = None

@@ -10,78 +10,84 @@ from time import monotonic
 from typing import Any
 
 from textual.app import App, ComposeResult
-from textual.binding import Binding
+from textual.binding import Binding, BindingsMap
 from textual.containers import Horizontal, Vertical
 from textual.message import Message
 from textual.screen import Screen
 from textual.widgets import Input, OptionList, Static
 
-from .. import links, youtube
+from .. import covers, links, m3u, youtube
 from ..db import ERROR, QUEUED, READY, Database, InvalidName, Playlist, Track, sort_text
 from ..downloader import Downloader
 from ..library import write_tags
 from ..loudness import LoudnessScanner
-from ..paths import CACHE_DIR, DEFAULT_MUSIC_DIR, display_path
+from ..paths import CACHE_DIR, DEFAULT_MUSIC_DIR, display_path, safe_filename
 from ..player import AUDIO_DEVICE_ERROR, Player
 from ..playqueue import PlayQueue
 from ..youtube import MP3, ORIGINAL, Video
-from .dialogs import AddDialog, ChoiceDialog, FormDialog, HelpDialog, Target, valid_folder
+from .dialogs import (
+    AddDialog,
+    ChoiceDialog,
+    FormDialog,
+    HelpDialog,
+    KeyDialog,
+    QueueDialog,
+    Target,
+    valid_folder,
+    valid_m3u,
+)
 from .jobs import JobDone, run_in_background
+from .keys import ACTIONS, Keys
 from .themes import DEFAULT, NAMES, OWN, label
-from .widgets import FindBox, NowPlaying, Shortcuts, Sidebar, SongTable, count, format_time
+from .widgets import (
+    Cover,
+    FindBox,
+    NowPlaying,
+    Shortcuts,
+    Sidebar,
+    SongTable,
+    Visualizer,
+    count,
+    fit,
+    format_time,
+)
 
 SORTS = [("Title", "title"), ("Artist", "artist"), ("Length", "duration"), ("Date added", "added")]
 MAX_FAILURES = 3  # stop after this many files in a row fail to play
 SLEEP_MINUTES = (15, 30, 45, 60, 90)
 AFTER_SONG = "after this song"
 SAVE_SECONDS = 5  # how often the position is saved for the next start
+PREPARE_SECONDS = 15  # how long before the end of a song the next one is made ready
+FADES = (0, 2, 4, 6, 8, 12)  # seconds of crossfade to choose from
 
 
 class MainScreen(Screen):
-    BINDINGS = [
-        Binding("slash", "add"),
-        Binding("f", "find"),
-        Binding("escape", "clear_find"),
-        Binding("space", "toggle_pause"),
-        Binding("n", "next"),
-        Binding("p", "previous"),
-        # priority, so that the table and the lists do not take these keys
-        Binding("left", "seek(-5)", priority=True),
-        Binding("right", "seek(5)", priority=True),
-        Binding("shift+up", "move(-1)", priority=True),
-        Binding("shift+down", "move(1)", priority=True),
-        Binding("plus,equals_sign", "volume(5)"),
-        Binding("minus", "volume(-5)"),
-        Binding("s", "shuffle"),
-        Binding("r", "repeat"),
-        Binding("x", "play_next"),
-        Binding("z", "sleep"),
-        Binding("u", "update_followed"),
-        Binding("a", "add_to_playlist"),
-        Binding("e", "edit"),
-        Binding("d", "remove"),
-        Binding("D", "delete"),
-        Binding("t", "retry"),
-        Binding("o", "sort"),
-        Binding("comma", "settings"),
-        Binding("question_mark", "help"),
-        Binding("q", "app.quit"),
-    ]
-
     app: HumApp
 
-    def __init__(self) -> None:
+    def __init__(self, keys: Keys) -> None:
         super().__init__()
+        self._keys = keys
         self.playlist_id: int | None = None  # the open playlist; None: All songs
         self.tracks: list[Track] = []  # its tracks, whether the find box hides them or not
+        self._own_bindings = self._bindings.copy()
+        self.apply_keys()
+
+    def apply_keys(self) -> None:
+        """Use the shortcuts the user has chosen."""
+        # not with App.set_keymap: there a key such as "h" for seeking would also work while typing
+        keys = [*self._keys.bindings(), Binding("escape", "clear_find")]
+        self._bindings = BindingsMap.merge([self._own_bindings, BindingsMap(keys)])
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="body"):
-            yield Sidebar(id="sidebar")
+            with Vertical(id="left"):
+                yield Sidebar(id="sidebar")
+                yield Cover(self.app.image_widget)
             with Vertical(id="main"):
                 yield FindBox(placeholder="find by title or artist", id="find")
                 yield SongTable(id="songs")
                 yield Static(id="empty")
+        yield Visualizer()
         yield NowPlaying()
         yield Shortcuts()
 
@@ -97,6 +103,12 @@ class MainScreen(Screen):
         self.call_after_refresh(self.app.restore)
         self.set_interval(0.25, self.tick)
         self.app.theme_changed_signal.subscribe(self, self.recolor)
+        self.cover = self.query_one(Cover)
+        self.visualizer = self.query_one(Visualizer)
+        self.visualizer.switch(self.app.db.get("visualizer", False))
+
+    def on_resize(self) -> None:
+        self.query_one(Cover).fit_screen()
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
         # these keys have priority, but in the find box they belong to the text
@@ -106,12 +118,16 @@ class MainScreen(Screen):
 
     def recolor(self, _theme: object) -> None:
         self.reload()
+        self.query_one(Visualizer).refresh()
+        self.show_hints()
+
+    def show_hints(self) -> None:
         self.query_one(NowPlaying).refresh()
         self.query_one(Shortcuts).refresh()
 
     def reload(self) -> None:
         """Redraw the playlists and tracks from the database."""
-        db = self.app.db
+        db, key = self.app.db, self.app.keys.label
         playlist = None if self.playlist_id is None else db.playlist(self.playlist_id)
         if playlist is None:
             self.playlist_id = None
@@ -120,11 +136,14 @@ class MainScreen(Screen):
         if self.tracks:
             empty = "Nothing matches.\n\nPress Esc to see all songs."
         elif playlist and playlist.youtube_id:
-            empty = "This playlist is empty.\n\nPress u to get the songs of the YouTube playlist it follows."
+            empty = (
+                f"This playlist is empty.\n\nPress {key('update')} to get the songs of the YouTube playlist it follows."
+            )
         elif playlist:
-            empty = "This playlist is empty.\n\nPress / to add songs,\nor press a on a song in another list."
+            empty = f"This playlist is empty.\n\nPress {key('add')} to add songs,"
+            empty += f"\nor press {key('add_to_playlist')} on a song in another list."
         else:
-            empty = "No songs yet.\n\nPress / to add some."
+            empty = f"No songs yet.\n\nPress {key('add')} to add some."
         self.query_one("#empty", Static).update(empty)
         self.query_one("#main").border_title = (playlist.name if playlist else "All songs").replace("[", r"\[")
         self.show_tracks()
@@ -283,6 +302,14 @@ class MainScreen(Screen):
         self.app.say(f"“{track.title}” plays next." if added else f"“{track.title}” no longer plays next.")
         self.reload()
 
+    def action_queue(self) -> None:
+        self.app.push_screen(QueueDialog())
+
+    def action_visualizer(self) -> None:
+        on = not self.app.db.get("visualizer", False)
+        self.app.db.set("visualizer", on)
+        self.visualizer.switch(on)
+
     def action_sleep(self) -> None:
         choices: list[tuple[str, Any]] = [(f"In {minutes} minutes", minutes) for minutes in SLEEP_MINUTES]
         choices.append(("After this song", AFTER_SONG))
@@ -365,7 +392,7 @@ class MainScreen(Screen):
             self.app.db.rename_playlist(playlist.id, name)
             self.app.db.follow(playlist.id, youtube_id)
             if youtube_id and youtube_id != playlist.youtube_id:
-                self.app.say("Press u to get the songs of the YouTube playlist.")
+                self.app.say(f"Press {self.app.keys.label('update')} to get the songs of the YouTube playlist.")
             return True
 
         fields = [("Name", playlist.name), ("YouTube playlist to follow (link, optional)", link)]
@@ -382,7 +409,40 @@ class MainScreen(Screen):
         elif self.playlist_id is None:
             self.app.say("None of your playlists follows a YouTube playlist.")
         else:
-            self.app.say("This playlist does not follow a YouTube playlist. Press Tab, then e to link one.")
+            edit = self.app.keys.label("edit")
+            self.app.say(f"This playlist does not follow a YouTube playlist. Press Tab, then {edit} to link one.")
+
+    def action_export(self) -> None:
+        name = "All songs" if self.playlist_id is None else self.app.db.playlist(self.playlist_id).name
+        tracks = list(self.tracks)
+        if not tracks:
+            self.app.say("There is nothing to export here.")
+            return
+
+        def save(path: Path) -> None:
+            try:
+                number = m3u.write(path, name, tracks)
+            except OSError as error:
+                self.app.say(f"The file could not be written: {error.strerror}", "error")
+                return
+            left_out = (
+                f" {count(len(tracks) - number, 'song')} without a file left out." if number < len(tracks) else ""
+            )
+            self.app.say(f"Saved {count(number, 'song')} to {display_path(path)}.{left_out}")
+
+        def chosen(path: Path | None) -> None:
+            if path is None:
+                return
+            if not path.exists():
+                save(path)
+                return
+            self.app.push_screen(
+                ChoiceDialog("Replace the file?", [("Cancel", False), ("Replace", True)], display_path(path)),
+                lambda confirmed: save(path) if confirmed else None,
+            )
+
+        proposed = self.app.music_dir / f"{safe_filename(name)}.m3u8"
+        self.app.push_screen(FormDialog(f"Export “{name}”", [("m3u file", str(proposed))], valid_m3u), chosen)
 
     def _changed(self, result: object) -> None:
         if result:
@@ -396,7 +456,7 @@ class MainScreen(Screen):
         if track is None:
             return
         if self.playlist_id is None:
-            self.app.say("This is the whole library. Press D (Shift+d) to delete a song.")
+            self.app.say(f"This is the whole library. Press {self.app.keys.label('delete')} to delete a song.")
             return
         self.app.db.remove_from_playlist(self.playlist_id, track.id)
         self.app.library_changed()
@@ -459,7 +519,8 @@ class MainScreen(Screen):
         db = self.app.db
         if self.playlist_id is None:
             if not self.on_sidebar():
-                self.app.say("Songs can only be moved by hand in playlists. Press o to sort this list.")
+                sort = self.app.keys.label("sort")
+                self.app.say(f"Songs can only be moved by hand in playlists. Press {sort} to sort this list.")
             return
         if self.on_sidebar():
             moved = db.move_playlist(self.playlist_id, delta)
@@ -471,38 +532,110 @@ class MainScreen(Screen):
         if moved:
             self.app.library_changed()
 
-    def action_settings(self, start: int = 0) -> None:
-        db = self.app.db
+    def action_settings(self, start: str = "format") -> None:
+        app, db = self.app, self.app.db
         mp3 = db.get("audio_format", ORIGINAL) == MP3
         normalize = db.get("normalize", True)
+        cover = db.get("cover", True)
 
         def chosen(choice: str | None) -> None:
             if choice == "format":
                 db.set("audio_format", ORIGINAL if mp3 else MP3)
-                self.action_settings(0)
             elif choice == "folder":
-                self.app.push_screen(
-                    FormDialog("Download folder", [("Folder", str(self.app.music_dir))], valid_folder), folder_chosen
+                app.push_screen(
+                    FormDialog("Download folder", [("Folder", str(app.music_dir))], valid_folder), folder_chosen
                 )
+                return
             elif choice == "normalize":
-                self.app.set_normalize(not normalize)
-                self.action_settings(2)
+                app.set_normalize(not normalize)
+            elif choice == "crossfade":
+                self.choose_crossfade()
+                return
+            elif choice == "cover":
+                db.set("cover", not cover)
+                app.update_cover()
+            elif choice == "keys":
+                self.choose_keys()
+                return
             elif choice == "theme":
                 self.choose_theme()
+                return
+            else:
+                return
+            self.action_settings(choice)
 
         def folder_chosen(folder: Path | None) -> None:
             if folder:
                 db.set("music_dir", str(folder))
-            self.action_settings(1)
+            self.action_settings("folder")
 
+        if app.image_widget:
+            cover_state = "on" if cover else "off"
+        else:
+            cover_state = "this terminal cannot show images"
         choices = [
             (f"Download format: {'MP3' if mp3 else 'original (not re-encoded)'}", "format"),
-            (f"Download folder: {display_path(self.app.music_dir)}", "folder"),
+            (f"Download folder: {display_path(app.music_dir)}", "folder"),
             (f"Play all songs equally loud: {'on' if normalize else 'off'}", "normalize"),
-            (f"Theme: {label(self.app.theme)}", "theme"),
+            (f"Crossfade between songs: {fade_label(app.crossfade)}", "crossfade"),
+            (f"Album cover: {cover_state}", "cover"),
+            ("Keyboard shortcuts…", "keys"),
+            (f"Theme: {label(app.theme)}", "theme"),
         ]
         message = "Press Enter to change. Format and folder apply to new downloads."
-        self.app.push_screen(ChoiceDialog("Settings", choices, message, start), chosen)
+        row = [value for _, value in choices].index(start)
+        app.push_screen(ChoiceDialog("Settings", choices, message, row), chosen)
+
+    def choose_crossfade(self) -> None:
+        def chosen(seconds: int | None) -> None:
+            if seconds is not None:
+                self.app.db.set("crossfade", seconds)
+            self.action_settings("crossfade")
+
+        now = self.app.crossfade
+        choices = [(fade_label(seconds), seconds) for seconds in FADES]
+        start = FADES.index(now) if now in FADES else 0
+        message = "The end of a song overlaps with the start of the next one. Without it, songs follow without a gap."
+        self.app.push_screen(ChoiceDialog("Crossfade", choices, message, start), chosen)
+
+    def choose_keys(self, start: int = 0) -> None:
+        keys = self.app.keys
+        choices: list[tuple[str, str | None]] = [
+            (f"{fit(keys.label(*[action.id]), 12)}{action.label}{'  *' if action.id in keys.custom else ''}", action.id)
+            for action in ACTIONS
+        ]
+        if keys.custom:
+            choices.append(("Reset all to the defaults", "reset"))
+
+        def chosen(action_id: str | None) -> None:
+            if action_id is None:
+                self.action_settings("keys")
+            elif action_id == "reset":
+                keys.reset()
+                changed()
+                self.choose_keys()
+            else:
+                row = [value for _, value in choices].index(action_id)
+                name = next(action.label for action in ACTIONS if action.id == action_id)
+                self.app.push_screen(KeyDialog(name), lambda key: pressed(action_id, row, key))
+
+        def pressed(action_id: str, row: int, key: str | None) -> None:
+            if key:
+                other = keys.user_of(key)
+                keys.change(action_id, key)
+                changed()
+                if other and other.id != action_id:
+                    self.app.say(f"“{other.label}” now has {keys.label(other.id)}.")
+            self.choose_keys(row)
+
+        def changed() -> None:
+            self.app.db.set("keys", keys.custom)
+            self.apply_keys()
+            self.show_hints()
+            self.reload()
+
+        message = "Press Enter, then the new key. * marks what you have changed."
+        self.app.push_screen(ChoiceDialog("Keyboard shortcuts", choices, message, start), chosen)
 
     def choose_theme(self) -> None:
         before = self.app.theme
@@ -513,13 +646,17 @@ class MainScreen(Screen):
         def chosen(name: str | None) -> None:
             self.app.theme = name or before
             self.app.db.set("theme", self.app.theme)
-            self.action_settings(3)
+            self.action_settings("theme")
 
         choices = [(label(name), name) for name in NAMES]
         self.app.push_screen(ChoiceDialog("Theme", choices, start=NAMES.index(before), preview=show), chosen)
 
     def action_help(self) -> None:
         self.app.push_screen(HelpDialog())
+
+
+def fade_label(seconds: int) -> str:
+    return f"{seconds} seconds" if seconds else "off"
 
 
 class HumApp(App):
@@ -555,10 +692,19 @@ class HumApp(App):
         downloader_factory: Callable[..., Downloader] = Downloader,
         scanner_factory: Callable[..., LoudnessScanner] = LoudnessScanner,
         media_controls: Callable[..., Awaitable[Any]] | None = None,
+        image_widget: Any | None = None,
+        load_cover: Callable[[Track], Any] = covers.load,
     ) -> None:
-        """media_controls connects to the desktop, see mpris.MediaControls.connect; None: not available."""
+        """media_controls connects to the desktop, see mpris.MediaControls.connect; None: not available.
+
+        image_widget shows pictures, see images.image_widget; None: the terminal cannot.
+        """
         super().__init__()
         self.db = db
+        self.keys = Keys(db.get("keys"))
+        self.image_widget = image_widget
+        self._load_cover = load_cover
+        self._cover_of: int | None = None  # the track whose cover is shown or being loaded
         self.queue = PlayQueue()
         self.queue_source: int | None = None  # the playlist being played; None: All songs
         self.playing: Track | None = None
@@ -582,7 +728,7 @@ class HumApp(App):
             self.register_theme(theme)
         theme = db.get("theme", DEFAULT)
         self.theme = theme if theme in NAMES else DEFAULT
-        self.main = MainScreen()
+        self.main = MainScreen(self.keys)
 
     def on_mount(self) -> None:
         self.push_screen(self.main)
@@ -605,7 +751,7 @@ class HumApp(App):
         self.notify(message, severity=severity, markup=False)
 
     def action_help_quit(self) -> None:  # Ctrl+C
-        self.say("Press q to quit.")
+        self.say(f"Press {self.keys.label('quit')} to quit.")
 
     def on_job_done(self, event: JobDone) -> None:
         event.then(event.result, event.error)
@@ -620,6 +766,7 @@ class HumApp(App):
             self.say("Sleep timer: playback is paused.")
         if now - self._saved_at >= SAVE_SECONDS:
             self.save_position()
+        self._prepare_next()
         self._update_controls()
 
     # --- playback ---
@@ -653,7 +800,52 @@ class HumApp(App):
         self.playing = track
         self.player.play(track.path, gain=self._gain(track), start=position, paused=paused)
         self.main.reload()
+        self.update_cover()
         return True
+
+    @property
+    def crossfade(self) -> int:
+        return self.db.get("crossfade", 0)
+
+    def _prepare_next(self) -> None:
+        """Near the end of a song, tell the player what follows, so that there is no gap."""
+        player = self.player
+        if self.playing is None or player.duration is None:
+            return
+        track, fade = None, float(self.crossfade)
+        if player.duration - player.position <= PREPARE_SECONDS + fade and self.sleep != AFTER_SONG:
+            next_id = self.queue.peek(finished=True)
+            track = None if next_id is None else self.db.track(next_id)
+        if track is None or track.status != READY or not track.path or not Path(track.path).exists():
+            player.prepare(None)
+            return
+        # at least a third of a short song is heard alone
+        fade = min(fade, player.duration / 3, (track.duration or player.duration) / 3)
+        player.prepare(track.path, gain=self._gain(track), fade=round(fade, 1))
+
+    def play_from_queue(self, track_id: int, index: int, picked: bool) -> None:
+        """The user picked an entry of the queue screen."""
+        self._failures = 0
+        if self._play(track_id):
+            self.queue.jump(index, picked)
+            self.main.reload()
+
+    def update_cover(self) -> None:
+        """Show the cover of the current song; it is loaded in the background."""
+        track = self.playing if self.image_widget and self.db.get("cover", True) else None
+        if track is None:
+            self._cover_of = None
+            self.main.cover.show(None)
+            return
+        if track.id == self._cover_of:
+            return
+        self._cover_of = track.id
+
+        def loaded(image: Any, _error: Exception | None) -> None:
+            if self._cover_of == track.id and self.main.is_mounted:
+                self.main.cover.show(image)
+
+        run_in_background(self, lambda: self._load_cover(track), loaded)
 
     def _gain(self, track: Track) -> float:
         return (track.gain or 0.0) if self.db.get("normalize", True) else 0.0
@@ -705,6 +897,7 @@ class HumApp(App):
         self.player.stop()
         self.save_position()
         self.main.reload()
+        self.update_cover()
 
     def save_position(self) -> None:
         """Remember the song and the position for the next start."""
@@ -848,16 +1041,37 @@ class HumApp(App):
         self.say(", ".join(part for part in parts if part) + ".")
         self.library_changed()
 
-    def follow_new(self, title: str, youtube_id: str, videos: list[Video], folder: Path) -> None:
-        """Download a YouTube playlist into a new playlist that follows it."""
+    def new_playlist(self, title: str) -> int:
+        """Create a playlist with this name, or with a number behind it if the name is taken."""
         try:
-            playlist_id = self.db.create_playlist(title)
-        except InvalidName:  # taken, or the playlist has no name
+            return self.db.create_playlist(title)
+        except InvalidName:
             numbers = range(2, len(self.db.playlists()) + 3)
             taken = {sort_text(playlist.name) for playlist in self.db.playlists()}
-            title = title.strip() or "YouTube"
+            title = title.strip() or "Playlist"
             names = [title, *(f"{title} ({number})" for number in numbers)]
-            playlist_id = self.db.create_playlist(next(name for name in names if sort_text(name) not in taken))
+            return self.db.create_playlist(next(name for name in names if sort_text(name) not in taken))
+
+    def import_m3u(self, items: list[int | Video], target: Target, new_name: str | None) -> None:
+        """Add tracks of the library and videos to download, in this order, to the target or a new playlist."""
+        playlist_id = self.new_playlist(new_name) if new_name else target.playlist_id
+        new = 0
+        with self.db.transaction():
+            for item in items:
+                if isinstance(item, Video):
+                    new += self.downloader.add([item], playlist_id, target.folder)[0]
+                elif playlist_id is not None:
+                    self.db.add_to_playlist(playlist_id, item)
+        name = "All songs" if playlist_id is None else self.db.playlist(playlist_id).name
+        downloads = f" Downloading {count(new, 'song')}." if new else ""
+        self.say(f"Added {count(len(items), 'song')} → {name}.{downloads}")
+        self.library_changed()
+        if new_name:
+            self.main.open_playlist(playlist_id)
+
+    def follow_new(self, title: str, youtube_id: str, videos: list[Video], folder: Path) -> None:
+        """Download a YouTube playlist into a new playlist that follows it."""
+        playlist_id = self.new_playlist(title or "YouTube")
         self.db.follow(playlist_id, youtube_id)
         self.db.add_followed_videos(playlist_id, (video.id for video in videos))
         self.download(videos, Target(playlist_id, folder))
@@ -913,7 +1127,10 @@ class HumApp(App):
         # if the connection drops the whole queue fails; do not show a notification for each
         if track and track.status == ERROR and monotonic() - self._last_error_shown > 5:
             self._last_error_shown = monotonic()
-            self.say(f"“{track.title}” failed: {track.error}\nPress t on the song to try again.", "error")
+            self.say(
+                f"“{track.title}” failed: {track.error}\nPress {self.keys.label('retry')} on the song to try again.",
+                "error",
+            )
 
     # --- library ---
 
@@ -932,6 +1149,7 @@ class HumApp(App):
             return
         if track_id == self.playing_id:
             self.stop()  # Windows does not allow deleting an open file
+        self.player.release()
         if with_file and track.path:
             try:
                 Path(track.path).unlink(missing_ok=True)

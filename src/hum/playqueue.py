@@ -25,6 +25,7 @@ class PlayQueue:
         self._order: list[int] = []
         self._anchor: int | None = None  # the last track played from _order
         self._next = 0  # index in _order of the item to play after the anchor
+        self._round: list[int] | None = None  # when shuffling: the order after this one, once it is known
 
     def __len__(self) -> int:
         return len(self.upcoming) + len(self._order)
@@ -35,6 +36,7 @@ class PlayQueue:
         self._rebuild()
 
     def _rebuild(self) -> None:
+        self._round = None
         self._order = list(self._source)
         if self.shuffle:
             random.shuffle(self._order)
@@ -52,6 +54,7 @@ class PlayQueue:
         items = list(items)
         if items == self._source:
             return
+        self._round = None
         keep = set(items)
         played = [i for i in self._order[: self._next] if i in keep]
         if self.shuffle:
@@ -82,26 +85,66 @@ class PlayQueue:
         self.upcoming.append(item)
         return True
 
-    def next(self, finished: bool = False) -> int | None:
-        """The next track, or None at the end. finished: the track ended by itself."""
+    def _next_round(self) -> list[int]:
+        """The order that follows the current one when everything is repeated."""
+        if not self.shuffle:
+            return self._order
+        if self._round is None:
+            self._round = random.sample(self._order, len(self._order))
+        # do not start the new round with the track that just played
+        if len(self._round) > 1 and self._round[0] == self.current:
+            self._round.append(self._round.pop(0))
+        return self._round
+
+    def peek(self, finished: bool = False) -> int | None:
+        """What next() would return, without moving on."""
         if self.upcoming:
-            self.current = self.upcoming.pop(0)
-            return self.current
+            return self.upcoming[0]
         picked = self.current != self._anchor
         if finished and self.repeat == "one" and (picked or self.current in self._order):
             return self.current
-        if self._next >= len(self._order):
-            if self.repeat == "off" or not self._order:
-                return None
-            if self.shuffle:
-                random.shuffle(self._order)
-                # do not start the new round with the track that just played
-                if len(self._order) > 1 and self._order[0] == self.current:
-                    self._order.append(self._order.pop(0))
-            self._next = 0
-        self.current = self._anchor = self._order[self._next]
-        self._next += 1
-        return self.current
+        if self._next < len(self._order):
+            return self._order[self._next]
+        if self.repeat == "off" or not self._order:
+            return None
+        return self._next_round()[0]
+
+    def next(self, finished: bool = False) -> int | None:
+        """The next track, or None at the end. finished: the track ended by itself."""
+        item = self.peek(finished)
+        if item is None:
+            return None
+        if self.upcoming:
+            self.upcoming.pop(0)
+        elif finished and self.repeat == "one" and item == self.current:
+            pass
+        else:
+            if self._next >= len(self._order):
+                self._order, self._round = self._next_round(), None
+                self._next = 0
+            self._anchor = item
+            self._next += 1
+        self.current = item
+        return item
+
+    def following(self) -> list[int]:
+        """What plays after the picked tracks, in order."""
+        rest = self._order[self._next :]
+        if self.repeat == "off" or not self._order:
+            return rest
+        return rest + (self._next_round() if self.shuffle else self._order[: self._next])
+
+    def jump(self, index: int, picked: bool) -> None:
+        """Continue from an entry of upcoming (picked) or of following()."""
+        if picked:
+            self.current = self.upcoming.pop(index)
+            return
+        for _ in range(index + 1):
+            if self._next >= len(self._order):
+                self._order, self._round = self._next_round(), None
+                self._next = 0
+            self.current = self._anchor = self._order[self._next]
+            self._next += 1
 
     def previous(self) -> int | None:
         """The previous track, or None at the start (unless repeating)."""

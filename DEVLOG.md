@@ -4,6 +4,19 @@ Added features, newest first.
 
 ## 2026-12-25
 
+### 0.5.0
+
+- Gapless playback: the next song is handed to mpv before the current one ends. Each song keeps its own loudness.
+- Crossfade between songs, 2 to 12 seconds, off by default (settings).
+- Queue screen (`w`): what plays next, with the songs picked with `x` first. Songs can be played, picked and moved there.
+- Listening to search results: the next result is prepared meanwhile, so `p` starts it almost at once.
+- Search for YouTube playlists by name: `Ctrl+L` in the add dialog.
+- Import of Spotify playlists and albums without an account, by finding the songs on YouTube. Spotify shows at most 100 songs this way.
+- m3u files: export with `E`, import with their path in the add dialog.
+- Album cover of the current song, in terminals that can show images (sixel or the kitty protocol).
+- Visualizer (`v`).
+- Keyboard shortcuts can be changed in the settings. The help and all hints show the chosen keys.
+
 ### 0.4.1
 
 - Fixed: listening to a search result (`p`) often failed with "broken or unsupported format". hum now waits until YouTube opens the address, usually less than a second.
