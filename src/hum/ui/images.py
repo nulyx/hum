@@ -34,10 +34,10 @@ def image_widget() -> Any | None:
         from textual_image.renderable import Image, SixelImage, TGPImage
 
         if Image not in (SixelImage, TGPImage):
-            return None  # only colored blocks, too coarse for a cover
+            return None  # only colored blocks, too coarse
         if Image is TGPImage and not shows_placeholders(os.environ):
             return None
         from textual_image.widget import Image as Widget
-    except Exception:  # a cover is not worth failing to start for
+    except Exception:  # a picture is not worth failing to start for
         return None
     return Widget

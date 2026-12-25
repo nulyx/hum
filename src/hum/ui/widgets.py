@@ -268,13 +268,14 @@ class Shortcuts(Widget):
 
 
 class Cover(Widget):
-    """The album cover of the current song, below the playlists. Takes no room if there is none.
+    """The thumbnail or cover of the current song, below the playlists. Takes no room if there is none.
 
     A terminal that cannot show pictures gets a short note instead.
     """
 
-    ROOM = 32  # lines the terminal needs, so that the playlists are not squeezed
-    UNSUPPORTED = "Album cover: unsupported"
+    WIDTH = 26  # cells, as in hum.tcss
+    REST = 19  # lines the terminal needs besides the picture, so that the playlists are not squeezed
+    UNSUPPORTED = "Thumbnail: unsupported"
 
     def __init__(self, image_widget: Any | None) -> None:
         """image_widget: see images.image_widget; None: the terminal cannot show pictures."""
@@ -286,7 +287,7 @@ class Cover(Widget):
         yield self._image_widget() if self._image_widget else Static(Text(self.UNSUPPORTED, "dim"))
 
     def show(self, image: Any | None) -> None:
-        """image: the cover, or without an image widget anything to show the note; None: nothing."""
+        """image: a PIL image, or without an image widget anything to show the note; None: nothing."""
         if image is not self._image:
             self._image = image
             if self._image_widget:
@@ -294,7 +295,9 @@ class Cover(Widget):
         self.fit_screen()
 
     def fit_screen(self) -> None:
-        self.set_class(self._image is not None and self.app.size.height >= self.ROOM, "-shown")
+        width, height = self._image.size if self._image_widget and self._image else (16, 9)
+        lines = round(self.WIDTH * height / width / 2)  # a cell is about twice as high as wide
+        self.set_class(self._image is not None and self.app.size.height >= self.REST + lines, "-shown")
 
 
 class Visualizer(Widget):

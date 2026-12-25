@@ -1,4 +1,4 @@
-"""Album covers: from the file itself, from its folder or from YouTube."""
+"""Pictures of the songs: the thumbnail of the video, or a cover from the file or its folder."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from .paths import CACHE_DIR
 if TYPE_CHECKING:
     from PIL.Image import Image
 
-SIZE = 400  # pixels
+SIZE = 640  # pixels, the longer side at most
 FRONT = 3  # the type that ID3 and FLAC give to the front cover
 
 _NAMES = ("cover", "folder", "front", "album", "albumart")
@@ -68,7 +68,7 @@ def from_youtube(video_id: str, folder: Path = CACHE_DIR / "covers") -> bytes | 
         pass
     try:
         data = youtube.thumbnail(video_id)
-    except Exception:  # no connection: the song is shown without a cover
+    except Exception:  # no connection: the cover in the file is used, if there is one
         return None
     try:
         folder.mkdir(parents=True, exist_ok=True)
@@ -79,24 +79,22 @@ def from_youtube(video_id: str, folder: Path = CACHE_DIR / "covers") -> bytes | 
 
 
 def load(track: Track) -> Image | None:
-    """The cover of a track as a square picture. Reads files and waits for the network."""
-    path = Path(track.path) if track.path else None
-    data = embedded(path) if path else None
-    if data is None and track.youtube_id:
-        data = from_youtube(track.youtube_id)
-    elif data is None and path:
-        data = beside(path)
-    return square(data) if data else None
+    """The picture of a track, not cropped. Reads files and waits for the network."""
+    picture = _open(from_youtube(track.youtube_id)) if track.youtube_id else None
+    if picture is None and track.path:
+        path = Path(track.path)
+        picture = _open(embedded(path) or beside(path))
+    return picture
 
 
-def square(data: bytes) -> Image | None:
-    """Cut the middle out of the picture; YouTube puts bars next to square covers."""
+def _open(data: bytes | None) -> Image | None:
     from PIL import Image
 
+    if not data:
+        return None
     try:
         image = Image.open(BytesIO(data)).convert("RGB")
     except Exception:  # not a picture, or a broken one
         return None
-    side = min(image.size)
-    left, top = (image.width - side) // 2, (image.height - side) // 2
-    return image.crop((left, top, left + side, top + side)).resize((SIZE, SIZE), Image.Resampling.LANCZOS)
+    image.thumbnail((SIZE, SIZE))  # only makes it smaller, keeps the shape
+    return image
