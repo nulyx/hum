@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import errno
 import re
+import threading
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlencode
 
 from .paths import CACHE_DIR
 
@@ -19,6 +21,7 @@ ORIGINAL = "original"
 MP3 = "mp3"
 OPEN_SECONDS = 12  # how long to wait for YouTube to open a stream address
 
+_ONLY_PLAYLISTS = "EgIQAw=="  # the filter in the address of YouTube's result page
 _UNAVAILABLE = {"[Private video]", "[Deleted video]"}
 
 
@@ -29,6 +32,17 @@ class Video:
     channel: str = ""
     duration: float | None = None
     live: bool = False
+    artist: str = ""  # known for certain, for example from Spotify; title is then just the name of the song
+
+
+@dataclass(frozen=True, slots=True)
+class PlaylistInfo:
+    """A playlist found by searching."""
+
+    id: str
+    title: str
+    channel: str = ""
+    count: int | None = None  # YouTube does not always tell
 
 
 class Cancelled(Exception):
@@ -48,10 +62,20 @@ class _Quiet:
     def error(self, message: str) -> None: ...
 
 
-def _client(**options):
-    from yt_dlp import YoutubeDL
+_loading = threading.Lock()
 
-    return YoutubeDL(
+
+def _load():
+    """Import yt-dlp. Its modules import each other, so two threads must not start with that at once."""
+    with _loading:
+        import yt_dlp
+        import yt_dlp.networking.exceptions
+
+    return yt_dlp
+
+
+def _client(**options):
+    return _load().YoutubeDL(
         {
             "quiet": True,
             "no_warnings": True,
@@ -86,6 +110,40 @@ def search(text: str) -> Iterator[Video]:
                 yield _video(entry)
 
 
+def search_playlists(text: str) -> Iterator[PlaylistInfo]:
+    """Playlists instead of videos; loads further pages like search()."""
+    seen = set()
+    address = "https://www.youtube.com/results?" + urlencode({"search_query": text, "sp": _ONLY_PLAYLISTS})
+    with _client(extract_flat=True) as client:
+        result = client.extract_info(address, download=False, process=False)
+        for entry in result.get("entries") or []:
+            if not entry or not entry.get("title") or entry["id"] in seen:
+                continue
+            seen.add(entry["id"])
+            # radio mixes (RD…) are endless and different for everyone; RDCLAK… are YouTube Music's own lists
+            if not entry["id"].startswith("RD") or entry["id"].startswith("RDCLAK"):
+                yield PlaylistInfo(
+                    entry["id"],
+                    entry["title"],
+                    entry.get("channel") or entry.get("uploader") or "",
+                    entry.get("playlist_count"),
+                )
+
+
+def read_page(address: str) -> bytes:
+    """Download something small that is not a video."""
+    with _client() as client, client.urlopen(_load().networking.Request(address)) as response:
+        return response.read()
+
+
+def thumbnail(video_id: str) -> bytes:
+    """The picture of a video, as JPEG."""
+    try:
+        return read_page(f"https://i.ytimg.com/vi/{video_id}/maxresdefault.jpg")
+    except _load().networking.exceptions.HTTPError:  # only newer videos have the large one
+        return read_page(f"https://i.ytimg.com/vi/{video_id}/mqdefault.jpg")
+
+
 def fetch_playlist(playlist_id: str) -> tuple[str, list[Video]]:
     """(playlist title, videos). Private, deleted and repeated videos are skipped."""
     with _client(extract_flat=True) as client:
@@ -109,8 +167,8 @@ def stream(video_id: str) -> tuple[str, dict[str, str]]:
 
 def _wait_until_open(client, address: str, headers: dict[str, str]) -> None:
     """YouTube often refuses a new address for the first seconds, which a player takes for a broken file."""
-    from yt_dlp.networking import Request
-    from yt_dlp.networking.exceptions import HTTPError
+    networking = _load().networking
+    Request, HTTPError = networking.Request, networking.exceptions.HTTPError
 
     deadline = time.monotonic() + OPEN_SECONDS
     while True:

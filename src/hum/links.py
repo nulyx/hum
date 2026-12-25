@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from enum import Enum
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, urlsplit
 from urllib.request import url2pathname
 
 
@@ -13,6 +13,7 @@ class Kind(Enum):
     EMPTY = "empty"
     VIDEO = "video"  # value: video id
     PLAYLIST = "playlist"  # value: playlist id
+    SPOTIFY = "spotify"  # value: "playlist/<id>" or "album/<id>"
     PATH = "path"  # value: path of a file or folder
     SEARCH = "search"  # value: text to search for
     UNSUPPORTED = "unsupported"  # value: explanation to show to the user
@@ -33,6 +34,11 @@ _HOSTS = {
     "www.youtube-nocookie.com",
 }
 _SHORT_HOSTS = {"youtu.be", "www.youtu.be"}
+_SPOTIFY = re.compile(
+    r"(?:https?://)?open\.spotify\.com/(?:intl-[\w-]+/)?(?:embed/)?(?:user/[^/\s]+/)?(\w+)/([A-Za-z0-9]+)(?:[/?#]\S*)?"
+    r"|spotify:(?:user:[^:\s]+:)?(\w+):([A-Za-z0-9]+)",
+    re.IGNORECASE,
+)
 _VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 _LIST_ID = re.compile(r"[A-Za-z0-9_-]{2,}")
 _URL = re.compile(r"^(?:https?://)?(?=[^\s/]+\.[a-z]{2,}(?:[/?#]|$))", re.IGNORECASE)
@@ -45,6 +51,11 @@ def parse(text: str) -> Query:
         return Query(Kind.EMPTY)
     if path := _as_path(text):
         return Query(Kind.PATH, path)
+    if found := _SPOTIFY.fullmatch(text):
+        kind, spotify_id = (found[1] or found[3]).lower(), found[2] or found[4]
+        if kind in ("playlist", "album"):
+            return Query(Kind.SPOTIFY, f"{kind}/{spotify_id}")
+        return Query(Kind.UNSUPPORTED, "From Spotify, only links to playlists and albums are supported.")
     if " " not in text and (re.match(r"https?://", text, re.IGNORECASE) or _is_youtube(text)):
         return _parse_url(text)
     return Query(Kind.SEARCH, text)
@@ -66,7 +77,7 @@ def _as_path(text: str) -> str | None:
         return inner if _PATH.match(inner) else None
     if text.lower().startswith("file://"):
         parts = urlsplit(text)
-        return url2pathname(parts.path) if "%" in parts.path else unquote(parts.path)
+        return url2pathname(parts.path)  # on Windows also /C:/a.mp3 -> C:\a.mp3
     if not _PATH.match(text):
         return None
     if text[0] in "/~.":  # shell escapes such as "\ "; backslashes in Windows paths are kept
@@ -90,7 +101,7 @@ def _is_youtube(text: str) -> bool:
 
 def _parse_url(url: str) -> Query:
     if not _is_youtube(url):
-        return Query(Kind.UNSUPPORTED, "Only YouTube links are supported.")
+        return Query(Kind.UNSUPPORTED, "Only links to YouTube and to Spotify playlists are supported.")
     parts = _split(url)
     query = parse_qs(parts.query)
     segments = [segment for segment in parts.path.split("/") if segment]
