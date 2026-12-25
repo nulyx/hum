@@ -15,7 +15,7 @@ from rich.text import Text
 from textual import events
 from textual.binding import Binding
 from textual.widget import Widget
-from textual.widgets import DataTable, Input, OptionList
+from textual.widgets import DataTable, Input, OptionList, Static
 from textual.widgets.option_list import Option
 
 from .. import spectrum
@@ -268,9 +268,13 @@ class Shortcuts(Widget):
 
 
 class Cover(Widget):
-    """The album cover of the current song, below the playlists. Takes no room if there is none."""
+    """The album cover of the current song, below the playlists. Takes no room if there is none.
+
+    A terminal that cannot show pictures gets a short note instead.
+    """
 
     ROOM = 32  # lines the terminal needs, so that the playlists are not squeezed
+    UNSUPPORTED = "Album cover: unsupported"
 
     def __init__(self, image_widget: Any | None) -> None:
         """image_widget: see images.image_widget; None: the terminal cannot show pictures."""
@@ -279,13 +283,14 @@ class Cover(Widget):
         self._image: Any = None
 
     def compose(self):
-        if self._image_widget:
-            yield self._image_widget()
+        yield self._image_widget() if self._image_widget else Static(Text(self.UNSUPPORTED, "dim"))
 
     def show(self, image: Any | None) -> None:
-        if self._image_widget and image is not self._image:
+        """image: the cover, or without an image widget anything to show the note; None: nothing."""
+        if image is not self._image:
             self._image = image
-            self.query_children().first().image = image
+            if self._image_widget:
+                self.query_children().first().image = image
         self.fit_screen()
 
     def fit_screen(self) -> None:
