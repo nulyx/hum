@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import errno
 import re
+import threading
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -61,10 +62,20 @@ class _Quiet:
     def error(self, message: str) -> None: ...
 
 
-def _client(**options):
-    from yt_dlp import YoutubeDL
+_loading = threading.Lock()
 
-    return YoutubeDL(
+
+def _load():
+    """Import yt-dlp. Its modules import each other, so two threads must not start with that at once."""
+    with _loading:
+        import yt_dlp
+        import yt_dlp.networking.exceptions
+
+    return yt_dlp
+
+
+def _client(**options):
+    return _load().YoutubeDL(
         {
             "quiet": True,
             "no_warnings": True,
@@ -121,19 +132,15 @@ def search_playlists(text: str) -> Iterator[PlaylistInfo]:
 
 def read_page(address: str) -> bytes:
     """Download something small that is not a video."""
-    from yt_dlp.networking import Request
-
-    with _client() as client, client.urlopen(Request(address)) as response:
+    with _client() as client, client.urlopen(_load().networking.Request(address)) as response:
         return response.read()
 
 
 def thumbnail(video_id: str) -> bytes:
     """The picture of a video, as JPEG."""
-    from yt_dlp.networking.exceptions import HTTPError
-
     try:
         return read_page(f"https://i.ytimg.com/vi/{video_id}/maxresdefault.jpg")
-    except HTTPError:  # only newer videos have the large one
+    except _load().networking.exceptions.HTTPError:  # only newer videos have the large one
         return read_page(f"https://i.ytimg.com/vi/{video_id}/mqdefault.jpg")
 
 
@@ -160,8 +167,8 @@ def stream(video_id: str) -> tuple[str, dict[str, str]]:
 
 def _wait_until_open(client, address: str, headers: dict[str, str]) -> None:
     """YouTube often refuses a new address for the first seconds, which a player takes for a broken file."""
-    from yt_dlp.networking import Request
-    from yt_dlp.networking.exceptions import HTTPError
+    networking = _load().networking
+    Request, HTTPError = networking.Request, networking.exceptions.HTTPError
 
     deadline = time.monotonic() + OPEN_SECONDS
     while True:

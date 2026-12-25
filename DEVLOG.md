@@ -15,6 +15,8 @@ Added features, newest first.
 - m3u files: export with `E`, import with their path in the add dialog.
 - Album cover of the current song, in terminals that can show images (sixel or the kitty protocol).
 - Visualizer (`v`).
+- Fixed: on Windows, files dragged onto the terminal as `file:///C:/…` were not found.
+- Fixed: a download, a cover and a search that started at the same moment could make each other fail.
 - Keyboard shortcuts can be changed in the settings. The help and all hints show the chosen keys.
 
 ### 0.4.1
