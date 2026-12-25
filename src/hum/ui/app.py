@@ -1147,7 +1147,7 @@ class HumApp(App):
         if track is None:
             return
         if track_id == self.playing_id:
-            self.stop()  # Windows does not allow deleting an open file
+            self.stop()
         self.player.release()
         if with_file and track.path:
             try:

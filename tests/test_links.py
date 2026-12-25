@@ -85,9 +85,6 @@ def test_plain_text_is_a_search(text):
         ("./a.mp3", "./a.mp3"),
         ("'/musique été/a b.mp3'", "/musique été/a b.mp3"),
         (r"/musique été/a\ b\ \(1\).mp3", "/musique été/a b (1).mp3"),
-        (r"C:\Musique été\a.mp3", r"C:\Musique été\a.mp3"),
-        (r'"C:\Musique été\a b.mp3"', r"C:\Musique été\a b.mp3"),
-        (r"\\server\musique été", r"\\server\musique été"),
     ],
 )
 def test_paths(text, path):

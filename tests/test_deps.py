@@ -4,24 +4,23 @@ from hum import deps
 
 
 @pytest.mark.parametrize(
-    ("system", "family", "command"),
+    ("family", "command"),
     [
-        ("Linux", "arch", "sudo pacman -S mpv ffmpeg"),
-        ("Linux", "debian", "sudo apt install libmpv2 ffmpeg"),
-        ("Linux", "fedora", "sudo dnf install mpv-libs ffmpeg-free"),
-        ("Linux", None, "package manager"),
-        ("Darwin", None, "brew install mpv ffmpeg"),
-        ("Windows", None, "winget install Gyan.FFmpeg"),
-        ("Windows", None, "libmpv-2.dll"),
+        ("arch", "sudo pacman -S mpv ffmpeg"),
+        ("debian", "sudo apt install libmpv2 ffmpeg"),
+        ("fedora", "sudo dnf install mpv-libs ffmpeg-free"),
+        (None, "package manager"),
+        ("suse", "sudo zypper install libmpv2 ffmpeg"),
+        ("alpine", "sudo apk add mpv-libs ffmpeg"),
     ],
 )
-def test_instructions(system, family, command):
-    assert command in deps.instructions(["mpv", "ffmpeg"], system, family)
+def test_instructions(family, command):
+    assert command in deps.instructions(["mpv", "ffmpeg"], family)
 
 
 def test_only_missing_parts_are_listed():
-    assert "sudo pacman -S ffmpeg" in deps.instructions(["ffmpeg"], "Linux", "arch")
-    assert "libmpv" not in deps.instructions(["ffmpeg"], "Windows")
+    assert "sudo pacman -S ffmpeg" in deps.instructions(["ffmpeg"], "arch")
+    assert "libmpv" not in deps.instructions(["ffmpeg"], "debian")
 
 
 def test_missing_tools_are_detected(monkeypatch):

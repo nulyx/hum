@@ -18,17 +18,12 @@ def main() -> int:
         return 1
 
     from .db import Database
+    from .mpris import MediaControls
     from .paths import DB_PATH
     from .ui.app import HumApp
     from .ui.images import image_widget
 
-    media_controls = None
-    if sys.platform == "linux":
-        from .mpris import MediaControls
-
-        media_controls = MediaControls.connect
-
-    app = HumApp(Database(DB_PATH), media_controls=media_controls, image_widget=image_widget())
+    app = HumApp(Database(DB_PATH), media_controls=MediaControls.connect, image_widget=image_widget())
     try:
         app.run()
     finally:

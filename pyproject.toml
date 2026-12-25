@@ -4,10 +4,11 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hum"
-version = "0.5.2"
-description = "A music player for the terminal"
+version = "0.6.0"
+description = "A music player for the Linux terminal"
 readme = "README.md"
 requires-python = ">=3.11"
+classifiers = ["Operating System :: POSIX :: Linux"]
 dependencies = [
     "textual>=8.2,<9",
     # deno: the JavaScript runtime YouTube requires, installed along with pip
@@ -19,7 +20,7 @@ dependencies = [
     "textual-image[textual]>=0.12,<1",
     "pillow>=10.3",
     # media keys and desktop media controls (MPRIS)
-    "dbus-fast>=5.2; sys_platform == 'linux'",
+    "dbus-fast>=5.2",
 ]
 
 [project.scripts]
