@@ -437,3 +437,36 @@ async def test_new_dialogs_fit(app, db, songs, size):  # noqa: F811
         assert db.get("crossfade") == 4
         await choose(pilot, "Keyboard")
         await settle(pilot, fits)
+
+
+async def test_duration_that_vanishes_while_the_song_changes(db, songs):  # noqa: F811
+    """mpv changes the duration on its own thread, so it can be gone the next time it is read."""
+
+    class Changing(FakePlayer):
+        known = False
+
+        @property
+        def duration(self):
+            self.known = not self.known
+            return 100.0 if self.known else None
+
+        @duration.setter
+        def duration(self, value):
+            pass
+
+    _, (a, _, _) = songs
+    db.set_duration(a, None)
+    app = HumApp(db, player_factory=Changing, scanner_factory=fake_scanner)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("enter")
+        app.player.position = 95.0
+        for known in (False, True) * 2:
+            app.player.known = known
+            app._prepare_next()
+            app.player.known = known
+            app.main.tick()
+        assert db.track(a).duration == 100.0
+        assert app.player.prepared
+    app.downloader.stop()
+    app.scanner.stop()
