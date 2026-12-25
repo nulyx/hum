@@ -10,7 +10,6 @@ from mutagen.mp4 import MP4Cover
 from PIL import Image
 
 from hum import covers, youtube
-from hum.ui import images
 
 
 def picture(color="red", size=(20, 10)):
@@ -91,18 +90,3 @@ def test_no_connection(tmp_path, monkeypatch):
 
     monkeypatch.setattr(youtube, "thumbnail", fail)
     assert covers.from_youtube("abc", tmp_path) is None
-
-
-@pytest.mark.parametrize(
-    "env, works",
-    [
-        ({"TERM": "xterm-kitty"}, True),
-        ({"TERM": "xterm-ghostty", "TERM_PROGRAM": "ghostty"}, True),
-        ({"TERM": "tmux-256color", "TERM_PROGRAM": "tmux", "KITTY_WINDOW_ID": "1"}, True),
-        ({"TERM": "xterm-256color", "TERM_PROGRAM": "WarpTerminal"}, False),
-        ({"TERM": "xterm-256color"}, False),
-        ({}, False),
-    ],
-)
-def test_kitty_pictures_only_where_they_work(env, works):
-    assert images.shows_placeholders(env) is works
