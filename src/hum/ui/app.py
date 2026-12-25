@@ -570,10 +570,7 @@ class MainScreen(Screen):
                 db.set("music_dir", str(folder))
             self.action_settings("folder")
 
-        if app.image_widget:
-            cover_state = "on" if cover else "off"
-        else:
-            cover_state = "this terminal cannot show images"
+        cover_state = "off" if not cover else "on" if app.image_widget else "unsupported by this terminal"
         choices = [
             (f"Download format: {'MP3' if mp3 else 'original (not re-encoded)'}", "format"),
             (f"Download folder: {display_path(app.music_dir)}", "folder"),
@@ -834,10 +831,10 @@ class HumApp(App):
 
     def update_cover(self) -> None:
         """Show the cover of the current song; it is loaded in the background."""
-        track = self.playing if self.image_widget and self.db.get("cover", True) else None
-        if track is None:
+        track = self.playing if self.db.get("cover", True) else None
+        if track is None or not self.image_widget:
             self._cover_of = None
-            self.main.cover.show(None)
+            self.main.cover.show(track and Cover.UNSUPPORTED)
             return
         if track.id == self._cover_of:
             return

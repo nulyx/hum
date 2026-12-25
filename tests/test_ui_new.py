@@ -233,6 +233,27 @@ async def test_cover(db, songs):  # noqa: F811
     app.scanner.stop()
 
 
+async def test_cover_unsupported(db, songs):  # noqa: F811
+    def load(track):
+        raise AssertionError("no cover is needed")
+
+    app = HumApp(db, FakePlayer, scanner_factory=fake_scanner, image_widget=None, load_cover=load)
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause()
+        cover = app.main.query_one(Cover)
+        assert not cover.display  # nothing plays
+        await pilot.press("enter")
+        await pilot.pause()
+        assert cover.display and cover.size.height == 1
+        assert str(cover.query_one("Static").render()) == "Album cover: unsupported"
+        await pilot.press("comma")
+        await choose(pilot, "Album cover: unsupported by this terminal")
+        await pilot.pause()
+        assert not cover.display and db.get("cover") is False  # the note can be turned off
+    app.downloader.stop()
+    app.scanner.stop()
+
+
 async def test_visualizer(app, db, songs, monkeypatch):  # noqa: F811
     asked, closed = [], []
 

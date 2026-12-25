@@ -141,7 +141,7 @@ On Linux the play, pause, next and previous keys of the keyboard work while hum 
 - hum opens with the last song, paused where you left off. Press `Space` to go on.
 - Songs are played at a similar loudness. Each file is measured once in the background and is not modified. This can be turned off in the settings.
 - Songs follow each other without a gap, as on live albums. If you prefer them to overlap, turn on the crossfade in the settings.
-- The album cover of the current song is shown below the playlists if the terminal can show images (for example kitty, Ghostty, WezTerm, Konsole, foot, iTerm2 or Windows Terminal) and has at least 32 lines. It comes from the file, from a picture such as `cover.jpg` next to it or from YouTube.
+- The album cover of the current song is shown below the playlists if the terminal can show images (for example kitty, Ghostty, WezTerm, Konsole, foot, iTerm2 or Windows Terminal) and has at least 32 lines. It comes from the file, from a picture such as `cover.jpg` next to it or from YouTube. Other terminals show "Album cover: unsupported" there; turn the cover off in the settings to hide it.
 - Listening to a search result with `p` pauses your music and lets it go on afterwards. Nothing is saved.
 - A song can be in several playlists, but there is only one copy on disk.
 - Downloads go to the `hum` folder inside your music folder. Files you add from your computer are not copied, they are played from where they are.
