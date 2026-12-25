@@ -1,7 +1,9 @@
 """The player with the real mpv library, but without a sound card."""
 
 import math
+import os
 import struct
+import sys
 import threading
 import time
 import wave
@@ -262,3 +264,14 @@ async def test_the_app_plays_a_playlist_without_gaps(db, tmp_path):
     made[0].close()
     assert app.playing is None
     assert moved_on == [True, True]  # mpv had gone on by itself both times
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="reads the names of the threads from /proc")
+def test_mpv_starts_no_scripts(listen):
+    listen(ao="null")
+    time.sleep(0.2)
+    names = []
+    for thread in os.listdir("/proc/self/task"):
+        with open(f"/proc/self/task/{thread}/comm") as file:
+            names.append(file.read())
+    assert not [name for name in names if name.startswith("lua")]

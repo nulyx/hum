@@ -10,6 +10,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 from .paths import DATA_DIR
@@ -33,6 +34,31 @@ def load_mpv():
     return mpv
 
 
+# mpv's own Lua scripts: overlays and menus for a video window, which hum does not have.
+# Depending on the version, only some of them exist.
+_SCRIPTS = (
+    "osc load-scripts load-stats-overlay load-console load-osd-console load-auto-profiles load-select"
+    " load-positioning load-commands load-context-menu"
+).split()
+
+
+@lru_cache(maxsize=1)
+def _without_scripts() -> dict[str, str]:
+    """The options that keep mpv from starting its scripts.
+
+    They cost time and memory for nothing, and the Lua in them has crashed on Windows.
+    """
+    mpv = load_mpv()
+    handle = mpv._mpv_create()
+    options = {}
+    for name in _SCRIPTS:
+        with contextlib.suppress(AttributeError):  # this version does not have it
+            mpv._mpv_set_option_string(handle, name.encode(), b"no")
+            options[name.replace("-", "_")] = "no"
+    mpv._mpv_terminate_destroy(handle)
+    return options
+
+
 class _Deck:
     """One mpv instance. The player has a second one only for crossfading."""
 
@@ -45,6 +71,7 @@ class _Deck:
         self.entry: int | None = None  # the loaded file, or None
         self.gain = 0.0
         self.level = 1.0  # 0 to 1, changes while crossfading
+        options = {**_without_scripts(), **options}
         self._mpv = mpv.MPV(vid="no", ytdl=False, volume_max=200, audio_client_name="hum", **options)
         self.apply_volume()
         self._mpv.observe_property("time-pos", self._position_changed)

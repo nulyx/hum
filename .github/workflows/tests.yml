@@ -51,3 +51,7 @@ jobs:
       - name: mpv and ffmpeg are found
         run: python -c "from hum import deps; assert deps.check() is None, deps.check()"
       - run: python -m pytest -v
+      # crashes inside mpv do not happen every time
+      - name: Repeat the tests with the real mpv
+        shell: bash
+        run: for i in 1 2 3 4 5 6; do python -m pytest -q tests/test_player.py || exit 1; done
