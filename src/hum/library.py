@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 from pathlib import Path
 
 import mutagen
@@ -18,6 +19,7 @@ AUDIO_SUFFIXES = {
 }  # fmt: skip
 
 _TRACK_NUMBER = re.compile(r"^\d{1,3}\s*[.\-_)]\s+")
+_updating = threading.Lock()
 
 
 def find_audio(path: Path) -> list[Path]:
@@ -80,6 +82,13 @@ def write_tags(path: Path, title: str, artist: str) -> bool:
         return True
     except Exception:
         return False
+
+
+def update_tags(db: Database, track_id: int) -> bool:
+    """Write the names in the database to the track's file, if it has one. False if that failed."""
+    with _updating:  # one at a time, and whoever comes last writes the latest names
+        track = db.track(track_id)
+        return track is None or not track.path or write_tags(Path(track.path), track.title, track.artist)
 
 
 def import_files(db: Database, paths: list[Path], playlist_id: int | None = None) -> tuple[int, int]:

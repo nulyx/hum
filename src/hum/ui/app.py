@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import threading
 from collections.abc import Awaitable, Callable
 from math import ceil
 from pathlib import Path
@@ -19,7 +20,7 @@ from textual.widgets import Input, OptionList, Static
 from .. import covers, links, m3u, youtube
 from ..db import ERROR, QUEUED, READY, Database, InvalidName, Playlist, Track, sort_text
 from ..downloader import Downloader
-from ..library import write_tags
+from ..library import update_tags
 from ..loudness import LoudnessScanner
 from ..paths import CACHE_DIR, DEFAULT_MUSIC_DIR, display_path, safe_filename
 from ..player import AUDIO_DEVICE_ERROR, Player
@@ -59,6 +60,7 @@ AFTER_SONG = "after this song"
 SAVE_SECONDS = 5  # how often the position is saved for the next start
 PREPARE_SECONDS = 15  # how long before the end of a song the next one is made ready
 FADES = (0, 2, 4, 6, 8, 12)  # seconds of crossfade to choose from
+RECOVER_SECONDS = 10  # how often to look whether missing files are back
 
 
 class MainScreen(Screen):
@@ -372,9 +374,10 @@ class MainScreen(Screen):
             if not result:
                 return
             self.app.library_changed()
-            # the download may have finished while the dialog was open, so read the record again
-            current = self.app.db.track(track.id)
-            if current and current.path and not write_tags(Path(current.path), current.title, current.artist):
+            self.app.change_files(lambda: update_tags(self.app.db, track.id), written)
+
+        def written(done: bool | None, _error: Exception | None) -> None:
+            if not done:
                 self.app.say("Saved, but the file's tags could not be written.", "warning")
 
         self.app.push_screen(FormDialog("Edit song", [("Title", track.title), ("Artist", track.artist)], save), saved)
@@ -421,15 +424,16 @@ class MainScreen(Screen):
             return
 
         def save(path: Path) -> None:
-            try:
-                number = m3u.write(path, name, tracks)
-            except OSError as error:
-                self.app.say(f"The file could not be written: {error.strerror}", "error")
-                return
-            left_out = (
-                f" {count(len(tracks) - number, 'song')} without a file left out." if number < len(tracks) else ""
-            )
-            self.app.say(f"Saved {count(number, 'song')} to {display_path(path)}.{left_out}")
+            def saved(number: int | None, error: Exception | None) -> None:
+                if number is None:
+                    self.app.say(f"The file could not be written: {reason(error)}", "error")
+                    return
+                left_out = (
+                    f" {count(len(tracks) - number, 'song')} without a file left out." if number < len(tracks) else ""
+                )
+                self.app.say(f"Saved {count(number, 'song')} to {display_path(path)}.{left_out}")
+
+            self.app.change_files(lambda: m3u.write(path, name, tracks), saved)
 
         def chosen(path: Path | None) -> None:
             if path is None:
@@ -657,6 +661,11 @@ def fade_label(seconds: int) -> str:
     return f"{seconds} seconds" if seconds else "off"
 
 
+def reason(error: Exception | None) -> str:
+    """An error from working with files, in short."""
+    return getattr(error, "strerror", None) or str(error)
+
+
 class HumApp(App):
     TITLE = "hum"
     CSS_PATH = "hum.tcss"
@@ -709,6 +718,9 @@ class HumApp(App):
         self.sleep: float | str | None = None  # when to pause (monotonic time), AFTER_SONG or None
         self._failures = 0
         self._updating: set[int] = set()  # followed playlists being read from YouTube
+        self._file_changes: list[threading.Thread] = []
+        self._recovered_at = 0.0
+        self._recovering = False
         self._saved_at = 0.0
         self._connect_controls = media_controls
         self._controls: Any = None
@@ -738,6 +750,8 @@ class HumApp(App):
     def close(self) -> None:
         """Called after the UI has closed."""
         self.save_position()
+        for thread in self._file_changes:  # a file that is only half written would be broken
+            thread.join()
         if self._controls:
             self._controls.close()
         self.downloader.stop()
@@ -755,6 +769,11 @@ class HumApp(App):
         if self.is_running:  # not while closing: the widgets are gone then
             event.then(event.result, event.error)
 
+    def change_files(self, work: Callable[[], Any], then: Callable[[Any, Exception | None], None]) -> None:
+        """Like run_in_background, but quitting waits until the work is done."""
+        self._file_changes = [thread for thread in self._file_changes if thread.is_alive()]
+        self._file_changes.append(run_in_background(self, work, then))
+
     def tick(self) -> None:
         """Called by the main screen a few times per second."""
         now = monotonic()
@@ -765,6 +784,9 @@ class HumApp(App):
             self.say("Sleep timer: playback is paused.")
         if now - self._saved_at >= SAVE_SECONDS:
             self.save_position()
+        if now - self._recovered_at >= RECOVER_SECONDS:
+            self._recovered_at = now
+            self.recover()
         self._prepare_next()
         self._update_controls()
 
@@ -877,7 +899,8 @@ class HumApp(App):
         return any(screen.silence() for screen in self.screen_stack if isinstance(screen, AddDialog))
 
     def play_next(self, finished: bool = False, paused: bool = False) -> None:
-        for _ in range(len(self.queue) + 1):
+        # not the whole queue: if the folder is gone, for example with a USB stick, every file is missing
+        for _ in range(min(MAX_FAILURES, len(self.queue) + 1)):
             track_id = self.queue.next(finished)
             if track_id is None:
                 break
@@ -887,7 +910,7 @@ class HumApp(App):
             self.stop()
 
     def play_previous(self) -> None:
-        for _ in range(len(self.queue) + 1):
+        for _ in range(min(MAX_FAILURES, len(self.queue) + 1)):
             track_id = self.queue.previous()
             if track_id is None or self._play(track_id):
                 return
@@ -1118,8 +1141,29 @@ class HumApp(App):
 
     def retry(self, track_ids: list[int]) -> None:
         for track_id in track_ids:
-            self.downloader.retry(track_id)
+            track = self.db.track(track_id)
+            if track and track.path and Path(track.path).exists():
+                self.db.set_found(track_id)
+            elif track:
+                self.downloader.retry(track_id)
         self.library_changed()
+
+    def recover(self) -> None:
+        """Songs whose file was missing can be played again once it is back."""
+        missing = self.db.missing_tracks()
+        if not missing or self._recovering:
+            return
+
+        def found(track_ids: list[int] | None, _error: Exception | None) -> None:
+            self._recovering = False
+            if track_ids:
+                with self.db.transaction():
+                    for track_id in track_ids:
+                        self.db.set_found(track_id)
+                self.library_changed()
+
+        self._recovering = True
+        run_in_background(self, lambda: [track.id for track in missing if Path(track.path).exists()], found)
 
     def on_hum_app_track_changed(self, event: TrackChanged) -> None:
         if not self.is_running:
@@ -1152,14 +1196,27 @@ class HumApp(App):
         if track_id == self.playing_id:
             self.stop()
         self.player.release()
-        if with_file and track.path:
-            try:
-                Path(track.path).unlink(missing_ok=True)
-            except OSError as error:
-                self.say(f"The file could not be deleted: {error.strerror}", "error")
-                return
         self.downloader.cancel(track_id)
+        if not with_file or not track.path:
+            self.db.delete_track(track_id)
+            self._deleted(track_id)
+            return
+
+        def work() -> None:
+            Path(track.path).unlink(missing_ok=True)
+            self.db.delete_track(track_id)
+
+        def done(_result: None, error: Exception | None) -> None:
+            if error:
+                self.say(f"The file could not be deleted: {reason(error)}", "error")
+            else:
+                self._deleted(track_id)
+
+        self.change_files(work, done)
+
+    def _deleted(self, track_id: int) -> None:
+        if track_id == self.playing_id:  # started again while the file was being deleted
+            self.stop()
         if track_id in self.queue.upcoming:
             self.queue.upcoming.remove(track_id)
-        self.db.delete_track(track_id)
         self.library_changed()

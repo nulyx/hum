@@ -3,7 +3,7 @@ import time
 
 import pytest
 
-from hum.db import ERROR, QUEUED, READY
+from hum.db import ERROR, QUEUED, READY, Database
 from hum.downloader import WORKERS, Downloader
 from hum.youtube import Cancelled, Video, explain
 
@@ -139,6 +139,57 @@ def test_cancelled_download_leaves_nothing(db, make, tmp_path):
     db.delete_track(track_id)
     wait_until(lambda: list((tmp_path / "work").iterdir()) == [])
     assert not (tmp_path / "music").exists()
+
+
+def test_adding_a_cancelled_video_again_at_once(db, make, tmp_path):
+    """The first download notices late that it was cancelled, and must not remove the files of the second."""
+    started, go_on, calls = threading.Event(), threading.Event(), []
+
+    def fetch(video_id, folder, *args):
+        calls.append(video_id)
+        if len(calls) == 1:
+            started.set()
+            go_on.wait(5)
+            raise Cancelled
+        return fake_fetch(video_id, folder, *args)
+
+    downloader = make(fetch)
+    downloader.add([ONE], None, tmp_path)
+    started.wait(5)
+    track_id = db.tracks()[0].id
+    downloader.cancel(track_id)
+    db.delete_track(track_id)
+    downloader.add([ONE], None, tmp_path)
+    time.sleep(0.15)
+    assert len(calls) == 1  # waits for the folder
+    go_on.set()
+    wait_until(lambda: not downloader.progress())
+    assert db.tracks()[0].status == READY
+    assert list((tmp_path / "work").iterdir()) == []
+
+
+def test_two_running_copies_share_the_downloads(db, make, tmp_path):
+    calls = []
+
+    def slow(video_id, *args):
+        calls.append(video_id)
+        time.sleep(0.05)
+        return fake_fetch(video_id, *args)
+
+    videos = [Video(letter * 11, f"Song {letter}", "Artist") for letter in "abcdef"]
+    first = make(slow, start=False)
+    first.add(videos, None, tmp_path / "music")
+    other_db = Database(tmp_path / "hum.db")
+    second = Downloader(other_db, tmp_path / "work", lambda track_id: None, slow)
+    first.start()
+    second.start()
+    wait_until(lambda: not first.progress() and not second.progress())
+    second.stop()
+    other_db.close()
+    assert sorted(calls) == [video.id for video in videos]
+    assert {track.status for track in db.tracks()} == {READY}
+    assert len(list((tmp_path / "music").iterdir())) == 6
+    assert list((tmp_path / "work").iterdir()) == []
 
 
 def test_unfinished_downloads_resume_on_next_start(db, make, tmp_path):

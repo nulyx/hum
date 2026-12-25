@@ -1,9 +1,11 @@
 """UI tests. A fake player is used instead of playing sound."""
 
 import itertools
+import time
 
 import pytest
 
+from hum.db import ERROR
 from hum.loudness import LoudnessScanner
 from hum.ui.app import AFTER_SONG, HumApp
 from hum.ui.dialogs import ChoiceDialog
@@ -74,6 +76,15 @@ def songs(db, tmp_path):
     return mix, ids
 
 
+async def settle(pilot, condition):
+    """Wait for a background job to finish."""
+    for _ in range(200):
+        await pilot.pause(0.01)
+        if condition():
+            return
+    raise AssertionError("timed out")
+
+
 def names(db, playlist_id=None):
     return "".join(track.title for track in db.tracks(playlist_id))
 
@@ -124,6 +135,38 @@ async def test_missing_file_is_skipped(app, songs, tmp_path):
         await pilot.pause()
         await pilot.press("enter", "n")
         assert app.playing.title == "C"
+
+
+async def test_folder_that_is_gone_for_a_while(app, db, tmp_path, monkeypatch):
+    """For example on a USB stick: one key must not mark the whole library as failed."""
+    music = tmp_path / "stick"
+    music.mkdir()
+    for number in range(10):
+        path = music / f"{number}.opus"
+        path.write_bytes(b"x")
+        db.add_track(str(number), "Artist", 100, path, youtube_id=f"video{number}")
+
+    def failed():
+        return [track.title for track in db.tracks() if track.status == ERROR]
+
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("enter")
+        music.rename(tmp_path / "gone")
+        await pilot.press("n")
+        await pilot.pause()
+        assert failed() == ["1", "2", "3"]
+        app.recover()
+        await settle(pilot, lambda: not app._recovering)
+        assert failed() == ["1", "2", "3"]
+
+        (tmp_path / "gone").rename(music)
+        monkeypatch.setattr(app.downloader, "retry", None)
+        app.retry([db.missing_tracks()[0].id])  # the file is there again, so nothing is downloaded
+        assert failed() == ["2", "3"]
+        monkeypatch.setattr("hum.ui.app.RECOVER_SECONDS", 0)
+        await settle(pilot, lambda: not failed())
+        assert len(app.queue) == 10
 
 
 async def test_playback_stops_after_repeated_errors(app, db, songs):
@@ -178,9 +221,45 @@ async def test_delete_asks_first(app, db, songs, tmp_path):
         assert names(db) == "BC"
         assert (tmp_path / "A.mp3").exists()
         await pilot.press("D", "down", "down", "enter")  # together with the file
-        await pilot.pause()
+        await settle(pilot, lambda: len(app.main.tracks) == 1)
         assert names(db) == "C"
         assert not (tmp_path / "B.mp3").exists()
+
+
+async def test_file_that_cannot_be_deleted_stays(app, db, songs, tmp_path):
+    (tmp_path / "A.mp3").unlink()
+    (tmp_path / "A.mp3").mkdir()  # unlink() fails for a folder
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.delete(songs[1][0], with_file=True)
+        await settle(pilot, lambda: app._notifications)
+        assert "could not be deleted" in next(iter(app._notifications)).message
+        assert names(db) == "ABC"
+
+
+async def test_quitting_waits_for_changes_to_files(db, songs, monkeypatch):
+    written = []
+
+    def slow(db, track_id):
+        time.sleep(0.3)
+        written.append(db.track(track_id).title)
+        return True
+
+    monkeypatch.setattr("hum.ui.app.update_tags", slow)
+    app = HumApp(db, player_factory=FakePlayer, scanner_factory=fake_scanner)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("e", "end", "x", "enter")
+        await pilot.pause()
+        assert written == []
+    app.close()
+    assert written == ["Ax"]
+
+
+async def test_the_whole_width_is_used(app, songs):
+    async with app.run_test(size=(100, 30)) as pilot:
+        await pilot.pause()
+        assert app.main.query_one("#main").region.right == 100
 
 
 async def test_move_and_sort(app, db, songs):

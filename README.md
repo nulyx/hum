@@ -242,4 +242,4 @@ python -m venv .venv
 
 </details>
 
-The tests run for every pull request with GitHub Actions (`.github/workflows/tests.yml`), on Ubuntu with the real mpv library but without a sound card.
+The tests run for every pull request and every push to `main` with GitHub Actions (`.github/workflows/tests.yml`), on Ubuntu with the real mpv library but without a sound card.

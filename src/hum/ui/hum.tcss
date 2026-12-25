@@ -3,6 +3,7 @@ Screen {
 }
 
 #body {
+    width: 100%;  /* 1fr would leave out the margins of the widgets below */
     height: 1fr;
 }
 

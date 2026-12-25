@@ -277,6 +277,22 @@ class Database:
     def set_error(self, track_id: int, message: str) -> None:
         self._run("UPDATE tracks SET status = ?, error = ? WHERE id = ?", ERROR, message, track_id)
 
+    def missing_tracks(self) -> list[Track]:
+        """Tracks that failed because their file was gone; a failed download has no path."""
+        rows = self._all(
+            f"SELECT {_TRACK_COLUMNS} FROM tracks t WHERE t.status = ? AND t.path IS NOT NULL ORDER BY t.id", ERROR
+        )
+        return [_track(row) for row in rows]
+
+    def set_found(self, track_id: int) -> None:
+        """The file of a missing track is back."""
+        self._run(
+            "UPDATE tracks SET status = ?, error = NULL WHERE id = ? AND status = ? AND path IS NOT NULL",
+            READY,
+            track_id,
+            ERROR,
+        )
+
     def set_queued(self, track_id: int) -> None:
         self._run("UPDATE tracks SET status = ?, error = NULL, path = NULL WHERE id = ?", QUEUED, track_id)
 

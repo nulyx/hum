@@ -4,7 +4,7 @@ import threading
 
 import pytest
 from test_downloader import fake_fetch
-from test_ui import FakePlayer, choose, fake_scanner
+from test_ui import FakePlayer, choose, fake_scanner, settle
 
 from hum import youtube
 from hum.db import ERROR, READY
@@ -29,15 +29,6 @@ def app(db, tmp_path):
     yield app
     app.downloader.stop()
     app.scanner.stop()
-
-
-async def settle(pilot, condition):
-    """Wait for a background job to finish."""
-    for _ in range(200):
-        await pilot.pause(0.01)
-        if condition():
-            return
-    raise AssertionError("timed out")
 
 
 async def type_and_enter(pilot, text):

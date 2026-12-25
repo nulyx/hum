@@ -362,8 +362,8 @@ async def test_export_and_import(app, db, songs, tmp_path):  # noqa: F811
         assert app.screen.query_one("Input").value == str(tmp_path / "music" / "Mix.m3u8")
         app.screen.query_one("Input").value = str(tmp_path / "out" / "mine")
         await pilot.press("enter")
-        await pilot.pause()
         file = tmp_path / "out" / "mine.m3u8"
+        await settle(pilot, file.exists)
         before = file.read_text("utf-8")
         assert before.count("#EXTINF") == 3
 
@@ -375,6 +375,8 @@ async def test_export_and_import(app, db, songs, tmp_path):  # noqa: F811
             app.screen.query_one("Input").value = str(file)
             await pilot.press("enter")
             await choose(pilot, answer)
+            if answer == "Replace":
+                await settle(pilot, lambda: file.read_text("utf-8") != before)
             assert (file.read_text("utf-8") == before) == (answer == "Cancel")
 
         file.write_text(before + "gone.mp3\nhttp://radio.example/x\n", "utf-8")

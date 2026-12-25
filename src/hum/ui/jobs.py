@@ -21,8 +21,10 @@ class JobDone(Message):
         self.then, self.result, self.error = then, result, error
 
 
-def run_in_background(app: HumApp, work: Callable[[], Any], then: Callable[[Any, Exception | None], None]) -> None:
-    """The thread is a daemon, so quitting does not wait for it."""
+def run_in_background(
+    app: HumApp, work: Callable[[], Any], then: Callable[[Any, Exception | None], None]
+) -> threading.Thread:
+    """The thread is a daemon, so quitting does not wait for it; see HumApp.change_files for work that must finish."""
 
     def run() -> None:
         result, error = None, None
@@ -33,4 +35,6 @@ def run_in_background(app: HumApp, work: Callable[[], Any], then: Callable[[Any,
         with contextlib.suppress(RuntimeError):  # the app has closed in the meantime
             app.post_message(JobDone(then, result, error))
 
-    threading.Thread(target=run, daemon=True).start()
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    return thread

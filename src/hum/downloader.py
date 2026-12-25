@@ -1,11 +1,14 @@
 """Download queue: at most 3 downloads at a time, in the background.
 
 Pending jobs are stored as "queued" in the database, so if the app is closed
-they continue where they left off on the next start.
+they continue where they left off on the next start. If hum is open twice, both
+have the same jobs; the lock on a job's folder keeps them from doing one at once.
 """
 
 from __future__ import annotations
 
+import fcntl
+import os
 import queue
 import shutil
 import threading
@@ -126,37 +129,40 @@ class Downloader:
         track = self._db.track(track_id)
         if track is None:
             raise Cancelled
-        folder = self._work_dir / track.youtube_id
-        folder.mkdir(parents=True, exist_ok=True)
 
         def cancelled() -> bool:
             return self._stopping or track_id not in self._active
 
-        def on_info(video: Video) -> None:
-            artist, title = split_title(video.title, video.channel)
-            self._db.set_metadata(track_id, title, artist, video.duration)
-            self._on_change(track_id)
-
-        def on_progress(fraction: float) -> None:
-            if track_id in self._active:
-                self._active[track_id] = fraction
-
-        on_progress(0.0)
+        folder = self._work_dir / track.youtube_id
+        lock = _claim(folder, cancelled)
         try:
-            source = self._fetch(
-                track.youtube_id,
-                folder,
-                self._db.get("audio_format", youtube.ORIGINAL),
-                on_info,
-                on_progress,
-                cancelled,
-            )
-            self._finish(track_id, source)
+            track = self._db.track(track_id)  # it may have changed while waiting for the folder
+            if track is None:
+                raise Cancelled
+            if track.status == QUEUED:  # otherwise another hum has done it
+                self._finish(track_id, self._fetch_into(folder, track, cancelled))
         except Cancelled:
             if not self._stopping:
                 shutil.rmtree(folder, ignore_errors=True)
             raise
-        shutil.rmtree(folder, ignore_errors=True)
+        else:
+            shutil.rmtree(folder, ignore_errors=True)
+        finally:
+            os.close(lock)
+
+    def _fetch_into(self, folder: Path, track: Track, cancelled: Callable[[], bool]) -> Path:
+        def on_info(video: Video) -> None:
+            artist, title = split_title(video.title, video.channel)
+            self._db.set_metadata(track.id, title, artist, video.duration)
+            self._on_change(track.id)
+
+        def on_progress(fraction: float) -> None:
+            if track.id in self._active:
+                self._active[track.id] = fraction
+
+        on_progress(0.0)
+        audio_format = self._db.get("audio_format", youtube.ORIGINAL)
+        return self._fetch(track.youtube_id, folder, audio_format, on_info, on_progress, cancelled)
 
     def _finish(self, track_id: int, source: Path) -> None:
         """Tag the file and move it to the target folder as "Artist - Title"."""
@@ -172,6 +178,30 @@ class Downloader:
             self._db.set_ready(track_id, target)
             if self._db.track(track_id) is None:  # deleted right while it was being moved
                 target.unlink(missing_ok=True)
+
+
+def _claim(folder: Path, cancelled: Callable[[], bool]) -> int:
+    """Create and lock the folder, and return the open lock.
+
+    Waits while a cancelled download of the same video is still ending, or while another hum downloads it.
+    """
+    while not cancelled():
+        folder.mkdir(parents=True, exist_ok=True)
+        try:
+            lock = os.open(folder, os.O_RDONLY)
+        except FileNotFoundError:  # its last user has just removed it
+            continue
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if os.path.samestat(os.fstat(lock), os.stat(folder)):
+                return lock
+        except (BlockingIOError, FileNotFoundError):
+            pass
+        except OSError:  # a file system without locks
+            return lock
+        os.close(lock)
+        time.sleep(0.1)
+    raise Cancelled
 
 
 def needs_download(track: Track) -> bool:

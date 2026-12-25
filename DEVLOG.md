@@ -4,6 +4,14 @@ Added features, newest first.
 
 ## 2026-12-25
 
+### 0.7.2
+
+- Fixed: if the music folder was gone, for example on a USB stick, one press of `n` marked every downloaded song as failed. hum now stops after three missing files, and songs whose file is back can be played again without downloading them.
+- Fixed: with hum open twice, both downloaded the same songs and showed them as failed.
+- Fixed: a song that was deleted during its download and added again at once failed.
+- Fixed: four columns at the right edge of the window stayed empty.
+- Writing tags, exporting m3u files and deleting files no longer hold up the interface. Quitting waits until they are done.
+
 ### 0.7.1
 
 - Fixed: older versions of kitty showed boxes instead of the thumbnail. The thumbnail is now drawn in a way that they know too.
