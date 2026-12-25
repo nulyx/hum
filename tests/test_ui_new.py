@@ -2,16 +2,20 @@
 
 import asyncio
 import threading
+from base64 import b64decode
+from io import BytesIO
 
 import pytest
 from PIL import Image
 from test_ui import FakePlayer, app, choose, fake_scanner, names, songs  # noqa: F401
 from test_ui_add import RESULTS, all_ready, many, settle, type_and_enter
 from test_ui_add import app as add_app  # noqa: F401
+from textual.drivers.headless_driver import HeadlessDriver
 from textual.widget import Widget
 
 from hum import spotify, youtube
 from hum.spotify import Song
+from hum.ui import images
 from hum.ui.app import AFTER_SONG, HumApp
 from hum.ui.dialogs import HELP, AddDialog, HelpDialog, KeyDialog, PlaylistResults, QueueDialog, ResultList
 from hum.ui.jobs import JobDone
@@ -239,6 +243,56 @@ async def test_cover(db, songs):  # noqa: F811
         await pilot.press("comma")
         await choose(pilot, "Thumbnail: on")
         assert not cover.has_class("-shown") and db.get("cover") is False
+    app.downloader.stop()
+    app.scanner.stop()
+
+
+async def test_picture_in_kitty(db, songs, monkeypatch):  # noqa: F811
+    written = []
+
+    def write(_driver, data):
+        if "\x1b_G" in data:
+            written.append(data)
+
+    monkeypatch.setattr(HeadlessDriver, "write", write)
+    monkeypatch.setattr(images, "cell_size", lambda: (10, 20))
+    app = HumApp(
+        db,
+        FakePlayer,
+        scanner_factory=fake_scanner,
+        image_widget=images.KittyImage,
+        load_cover=lambda track: Image.effect_noise((640, 360), 50) if track.title != "C" else None,
+    )
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause()
+        await pilot.press("enter")
+        await settle(pilot, lambda: written and ",p=1," in written[-1])
+        *parts, put = written
+        assert "a=t,f=100" in parts[0] and "m=1" in parts[0] and "m=0" in parts[-1] and len(parts) > 1
+        data = b64decode("".join(part.split(";", 1)[1][:-2] for part in parts))
+        assert Image.open(BytesIO(data)).size == (260, 140)
+        region = app.main.query_one(images.KittyImage).region
+        assert region.size == (26, 7)
+        assert f"\x1b[{region.y + 1};{region.x + 1}H\x1b_Ga=p," in put and "c=26,r=7" in put
+        written.clear()
+        await pilot.pause(0.25)
+        assert not written  # nothing has changed
+        await pilot.press("question_mark")  # a dialog must not be covered
+        await settle(pilot, lambda: written)
+        assert len(written) == 1 and "a=d,d=i" in written.pop()
+        await pilot.press("escape")
+        await settle(pilot, lambda: written)
+        assert len(written) == 1 and "a=p" in written.pop()  # the picture is not sent again
+        await pilot.resize_terminal(100, 36)
+        await settle(pilot, lambda: written)
+        assert f"\x1b[{region.y - 3};" in written.pop()
+        await pilot.press("n")
+        await settle(pilot, lambda: written and "a=p" in written[-1])
+        assert "a=d,d=I" in written[0]  # the picture before is freed
+        written.clear()
+        await pilot.press("n")  # C has none
+        await settle(pilot, lambda: written)
+        assert "a=d,d=I" in written[-1]
     app.downloader.stop()
     app.scanner.stop()
 
