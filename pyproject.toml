@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hum"
-version = "0.5.0"
+version = "0.5.1"
 description = "A music player for the terminal"
 readme = "README.md"
 requires-python = ">=3.11"

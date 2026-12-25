@@ -197,11 +197,12 @@ class Player:
 
     def _moved(self, deck: _Deck) -> None:
         coming = self._next
-        if coming is None or not coming.fade or self._finished or deck is not self._deck or deck.duration is None:
+        entry, duration = deck.entry, deck.duration  # read once: the UI thread may stop the deck meanwhile
+        if coming is None or not coming.fade or self._finished or deck is not self._deck:
             return
-        if deck.entry is not None and deck.position > 0 and deck.duration - deck.position <= coming.fade:
+        if entry is not None and duration and deck.position > 0 and duration - deck.position <= coming.fade:
             self._finished = True
-            self._on_end(deck.entry, None)
+            self._on_end(entry, None)
 
     # --- state ---
 
