@@ -1,5 +1,6 @@
 """Queue screen, gapless playback, covers, visualizer, shortcuts, m3u, Spotify and playlist search."""
 
+import asyncio
 import threading
 
 import pytest
@@ -13,6 +14,7 @@ from hum import spotify, youtube
 from hum.spotify import Song
 from hum.ui.app import AFTER_SONG, HumApp
 from hum.ui.dialogs import HELP, AddDialog, HelpDialog, KeyDialog, PlaylistResults, QueueDialog, ResultList
+from hum.ui.jobs import JobDone
 from hum.ui.keys import ACTIONS, Keys, key_label
 from hum.ui.widgets import Cover, Shortcuts, Visualizer
 from hum.youtube import PlaylistInfo
@@ -499,3 +501,18 @@ async def test_duration_that_vanishes_while_the_song_changes(db, songs):  # noqa
         assert app.player.prepared
     app.downloader.stop()
     app.scanner.stop()
+
+
+@pytest.mark.parametrize("message", [HumApp.TrackChanged(1), JobDone(None, None, None)])
+async def test_message_that_arrives_while_the_app_closes(app, songs, monkeypatch, message):  # noqa: F811
+    remove = app._prune
+
+    async def remove_and_report(*nodes, **options):
+        await remove(*nodes, **options)
+        if nodes == (app.main,):
+            app.post_message(message)
+            await asyncio.sleep(0.05)
+
+    monkeypatch.setattr(app, "_prune", remove_and_report)
+    async with app.run_test() as pilot:
+        await pilot.pause()
