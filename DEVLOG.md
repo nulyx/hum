@@ -4,6 +4,11 @@ Added features, newest first.
 
 ## 2026-12-25
 
+### 0.5.2
+
+- Fixed: terminals that support only a part of the kitty protocol, such as Warp, showed colored boxes instead of the album cover.
+- Terminals that cannot show images now say "Album cover: unsupported" in its place. Turning the cover off in the settings hides this.
+
 ### 0.5.1
 
 - Fixed: hum could crash at the moment one song changed to the next, because mpv briefly has no duration then.
