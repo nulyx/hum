@@ -2,4 +2,4 @@
 
 Planned features. When a feature is finished it is removed from here and logged in `DEVLOG.md`.
 
-- [ ] Check in the terminal where green boxes were seen instead of the album cover: it should say "Album cover: unsupported"
+- [ ] Show the thumbnail of the video at the bottom left instead of the album cover: the whole picture, not cut to a square. Only if the terminal can show images
