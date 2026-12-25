@@ -4,6 +4,10 @@ Added features, newest first.
 
 ## 2026-12-25
 
+### 0.5.1
+
+- Fixed: hum could crash at the moment one song changed to the next, because mpv briefly has no duration then.
+
 ### 0.5.0
 
 - Gapless playback: the next song is handed to mpv before the current one ends. Each song keeps its own loudness.

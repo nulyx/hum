@@ -165,15 +165,16 @@ class MainScreen(Screen):
     def tick(self) -> None:
         app, player = self.app, self.app.player
         track = app.playing
-        if track and track.duration is None and player.duration:
-            app.db.set_duration(track.id, player.duration)
+        duration = player.duration  # read once: mpv's thread can change it at any time
+        if track and track.duration is None and duration:
+            app.db.set_duration(track.id, duration)
             app.library_changed()
             track = app.playing
         self.query_one(NowPlaying).show(
             track,
             player.paused,
             int(player.position),
-            player.duration or (track.duration if track else None),
+            duration or (track.duration if track else None),
             player.volume,
             app.queue.shuffle,
             app.queue.repeat,
@@ -810,17 +811,18 @@ class HumApp(App):
     def _prepare_next(self) -> None:
         """Near the end of a song, tell the player what follows, so that there is no gap."""
         player = self.player
-        if self.playing is None or player.duration is None:
+        duration = player.duration  # read once: mpv's thread can change it at any time
+        if self.playing is None or duration is None:
             return
         track, fade = None, float(self.crossfade)
-        if player.duration - player.position <= PREPARE_SECONDS + fade and self.sleep != AFTER_SONG:
+        if duration - player.position <= PREPARE_SECONDS + fade and self.sleep != AFTER_SONG:
             next_id = self.queue.peek(finished=True)
             track = None if next_id is None else self.db.track(next_id)
         if track is None or track.status != READY or not track.path or not Path(track.path).exists():
             player.prepare(None)
             return
         # at least a third of a short song is heard alone
-        fade = min(fade, player.duration / 3, (track.duration or player.duration) / 3)
+        fade = min(fade, duration / 3, (track.duration or duration) / 3)
         player.prepare(track.path, gain=self._gain(track), fade=round(fade, 1))
 
     def play_from_queue(self, track_id: int, index: int, picked: bool) -> None:
