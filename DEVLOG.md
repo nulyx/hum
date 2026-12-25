@@ -16,6 +16,7 @@ Added features, newest first.
 - Album cover of the current song, in terminals that can show images (sixel or the kitty protocol).
 - Visualizer (`v`).
 - Fixed: on Windows, files dragged onto the terminal as `file:///C:/…` were not found.
+- mpv no longer starts its Lua scripts, which hum does not use and which could crash on Windows.
 - Fixed: a download, a cover and a search that started at the same moment could make each other fail.
 - The tests run on Linux, macOS and Windows with GitHub Actions.
 - Keyboard shortcuts can be changed in the settings. The help and all hints show the chosen keys.
