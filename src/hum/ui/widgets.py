@@ -7,6 +7,7 @@ square brackets such as "[Live]" for markup and swallow them.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from typing import Any
 
 from rich.cells import cell_len, set_cell_size
 from rich.console import Group
@@ -17,6 +18,7 @@ from textual.widget import Widget
 from textual.widgets import DataTable, Input, OptionList
 from textual.widgets.option_list import Option
 
+from .. import spectrum
 from ..db import ERROR, READY, Playlist, Track
 
 
@@ -213,12 +215,13 @@ class NowPlaying(Widget):
         track, paused, position, duration, volume, shuffle, repeat, sleep = self._state
         accent = color(self, "primary")
         width = self.content_size.width
+        keys = self.app.keys.label
         modes = [
-            ("+-", f"volume {volume}"),
-            ("s", f"shuffle: {'on' if shuffle else 'off'}"),
-            ("r", f"repeat: {self.REPEAT[repeat]}"),
+            (keys("louder", "quieter").replace("+ -", "+-"), f"volume {volume}"),
+            (keys("shuffle"), f"shuffle: {'on' if shuffle else 'off'}"),
+            (keys("repeat"), f"repeat: {self.REPEAT[repeat]}"),
         ]
-        modes = key_hints(self, [("z", f"sleep: {sleep}"), *modes] if sleep else modes)
+        modes = key_hints(self, [(keys("sleep"), f"sleep: {sleep}"), *modes] if sleep else modes)
         room = max(0, width - len(modes) - 2)
         if track is None:
             top = Text(fit("Nothing playing", room), style="dim")
@@ -239,23 +242,110 @@ class Shortcuts(Widget):
     """The line of shortcuts at the bottom. Drops what does not fit; ? and q always stay."""
 
     MAIN = [
-        ("/", "add"),
-        ("f", "find"),
-        ("space", "pause"),
-        ("n p", "next/previous"),
-        ("x", "play next"),
-        ("a", "add to playlist"),
-        ("e", "edit"),
-        ("d", "remove"),
-        ("o", "sort"),
-        ("← →", "seek"),
-        (",", "settings"),
+        (("add",), "add"),
+        (("find",), "find"),
+        (("pause",), "pause"),
+        (("next", "previous"), "next/previous"),
+        (("play_next",), "play next"),
+        (("queue",), "queue"),
+        (("add_to_playlist",), "add to playlist"),
+        (("edit",), "edit"),
+        (("remove",), "remove"),
+        (("sort",), "sort"),
+        (("seek_back", "seek_forward"), "seek"),
+        (("settings",), "settings"),
+        (("visualizer",), "visualizer"),
     ]
-    ALWAYS = [("?", "help"), ("q", "quit")]
+    ALWAYS = [(("help",), "help"), (("quit",), "quit")]
 
     def render(self) -> Text:
         for count in range(len(self.MAIN), -1, -1):
-            line = key_hints(self, self.MAIN[:count] + self.ALWAYS)
+            shown = self.MAIN[:count] + self.ALWAYS
+            line = key_hints(self, [(self.app.keys.label(*ids), label) for ids, label in shown])
             if line.cell_len <= self.content_size.width:
                 break
         return line
+
+
+class Cover(Widget):
+    """The album cover of the current song, below the playlists. Takes no room if there is none."""
+
+    ROOM = 32  # lines the terminal needs, so that the playlists are not squeezed
+
+    def __init__(self, image_widget: Any | None) -> None:
+        """image_widget: see images.image_widget; None: the terminal cannot show pictures."""
+        super().__init__()
+        self._image_widget = image_widget
+        self._image: Any = None
+
+    def compose(self):
+        if self._image_widget:
+            yield self._image_widget()
+
+    def show(self, image: Any | None) -> None:
+        if self._image_widget and image is not self._image:
+            self._image = image
+            self.query_children().first().image = image
+        self.fit_screen()
+
+    def fit_screen(self) -> None:
+        self.set_class(self._image is not None and self.app.size.height >= self.ROOM, "-shown")
+
+
+class Visualizer(Widget):
+    """Bars that move with the music."""
+
+    FRAMES = 20  # per second
+    FALL = 0.09  # how far a bar sinks per frame
+    BLOCKS = " ▁▂▃▄▅▆▇█"
+    BAR, GAP = 2, 1  # cells
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._heights: list[float] = []
+        self._samples: spectrum.Samples | None = None
+        self._path: str | None = None
+
+    def on_mount(self) -> None:
+        self._timer = self.set_interval(1 / self.FRAMES, self._advance, pause=True)
+
+    def on_unmount(self) -> None:
+        self._listen_to(None)
+
+    def switch(self, on: bool) -> None:
+        self.set_class(on, "-shown")
+        if on:
+            self._timer.resume()
+        else:
+            self._timer.pause()
+            self._listen_to(None)
+            self._heights = []
+
+    def _listen_to(self, path: str | None) -> None:
+        if path != self._path:
+            if self._samples:
+                self._samples.close()
+            self._path = path
+            self._samples = spectrum.Samples(path) if path else None
+
+    def _advance(self) -> None:
+        playing, player = self.app.playing, self.app.player
+        self._listen_to(playing.path if playing else None)
+        number = (self.content_size.width + self.GAP) // (self.BAR + self.GAP)
+        samples = self._samples.at(player.position) if self._samples and not player.paused else None
+        now = spectrum.bars(samples, number) if samples else [0.0] * number
+        before = self._heights if len(self._heights) == number else [0.0] * number
+        heights = [max(new, old - self.FALL, 0.0) for new, old in zip(now, before, strict=True)]
+        if heights != self._heights:
+            self._heights = heights
+            self.refresh()
+
+    def render(self) -> Text:
+        rows = self.content_size.height
+        steps = len(self.BLOCKS) - 1
+        filled = [round(height * rows * steps) for height in self._heights]
+        lines = []
+        for row in range(rows - 1, -1, -1):
+            blocks = (self.BLOCKS[max(0, min(steps, value - row * steps))] * self.BAR for value in filled)
+            lines.append((" " * self.GAP).join(blocks))
+        return Text("\n".join(lines), style=color(self, "primary"), no_wrap=True)

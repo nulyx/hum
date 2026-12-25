@@ -12,6 +12,7 @@ import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlencode
 
 from .paths import CACHE_DIR
 
@@ -19,6 +20,7 @@ ORIGINAL = "original"
 MP3 = "mp3"
 OPEN_SECONDS = 12  # how long to wait for YouTube to open a stream address
 
+_ONLY_PLAYLISTS = "EgIQAw=="  # the filter in the address of YouTube's result page
 _UNAVAILABLE = {"[Private video]", "[Deleted video]"}
 
 
@@ -29,6 +31,17 @@ class Video:
     channel: str = ""
     duration: float | None = None
     live: bool = False
+    artist: str = ""  # known for certain, for example from Spotify; title is then just the name of the song
+
+
+@dataclass(frozen=True, slots=True)
+class PlaylistInfo:
+    """A playlist found by searching."""
+
+    id: str
+    title: str
+    channel: str = ""
+    count: int | None = None  # YouTube does not always tell
 
 
 class Cancelled(Exception):
@@ -84,6 +97,44 @@ def search(text: str) -> Iterator[Video]:
             if entry and entry["id"] not in seen:
                 seen.add(entry["id"])
                 yield _video(entry)
+
+
+def search_playlists(text: str) -> Iterator[PlaylistInfo]:
+    """Playlists instead of videos; loads further pages like search()."""
+    seen = set()
+    address = "https://www.youtube.com/results?" + urlencode({"search_query": text, "sp": _ONLY_PLAYLISTS})
+    with _client(extract_flat=True) as client:
+        result = client.extract_info(address, download=False, process=False)
+        for entry in result.get("entries") or []:
+            if not entry or not entry.get("title") or entry["id"] in seen:
+                continue
+            seen.add(entry["id"])
+            # radio mixes (RD…) are endless and different for everyone; RDCLAK… are YouTube Music's own lists
+            if not entry["id"].startswith("RD") or entry["id"].startswith("RDCLAK"):
+                yield PlaylistInfo(
+                    entry["id"],
+                    entry["title"],
+                    entry.get("channel") or entry.get("uploader") or "",
+                    entry.get("playlist_count"),
+                )
+
+
+def read_page(address: str) -> bytes:
+    """Download something small that is not a video."""
+    from yt_dlp.networking import Request
+
+    with _client() as client, client.urlopen(Request(address)) as response:
+        return response.read()
+
+
+def thumbnail(video_id: str) -> bytes:
+    """The picture of a video, as JPEG."""
+    from yt_dlp.networking.exceptions import HTTPError
+
+    try:
+        return read_page(f"https://i.ytimg.com/vi/{video_id}/maxresdefault.jpg")
+    except HTTPError:  # only newer videos have the large one
+        return read_page(f"https://i.ytimg.com/vi/{video_id}/mqdefault.jpg")
 
 
 def fetch_playlist(playlist_id: str) -> tuple[str, list[Video]]:

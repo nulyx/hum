@@ -69,12 +69,17 @@ class Downloader:
             for video in videos:
                 track = self._db.track_by_youtube_id(video.id)
                 if track is None:
-                    artist, title = (
-                        split_title(video.title, video.channel) if video.title else ("", f"youtu.be/{video.id}")
-                    )
+                    if video.artist:
+                        artist, title = video.artist, video.title
+                    elif video.title:
+                        artist, title = split_title(video.title, video.channel)
+                    else:
+                        artist, title = "", f"youtu.be/{video.id}"
                     track_id = self._db.add_track(
                         title, artist, video.duration, youtube_id=video.id, status=QUEUED, folder=folder
                     )
+                    if video.artist:
+                        self._db.edit_track(track_id, title, artist)  # the name on YouTube must not replace it
                     to_fetch.append(track_id)
                 else:
                     track_id = track.id

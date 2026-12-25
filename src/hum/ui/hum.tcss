@@ -6,9 +6,39 @@ Screen {
     height: 1fr;
 }
 
-Sidebar {
+#left {
     width: 28;
     height: 100%;
+}
+
+Sidebar {
+    width: 100%;
+    height: 1fr;
+}
+
+Cover {
+    display: none;
+    height: auto;
+    padding: 0 1;
+}
+
+Cover.-shown {
+    display: block;
+}
+
+Cover > * {
+    width: 26;
+    height: auto;
+}
+
+Visualizer {
+    display: none;
+    height: 5;
+    margin: 0 2;
+}
+
+Visualizer.-shown {
+    display: block;
 }
 
 #main {
@@ -143,12 +173,12 @@ Dialog {
 }
 
 /* a long folder path must not push the hints out of the dialog */
-#target {
+#target, QueueDialog #status {
     text-wrap: nowrap;
     text-overflow: ellipsis;
 }
 
-.dialog ResultList {
+.dialog ResultList, .dialog PlaylistResults {
     margin-top: 1;
     max-height: 42vh;
 }
